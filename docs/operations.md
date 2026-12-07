@@ -41,7 +41,6 @@ With the default port:
 - Dashboard: <http://localhost:1881/>
 - Home battery readings: <http://localhost:1881/api/battery>
 - Daily solar forecasts: <http://localhost:1881/api/solar-forecasts>
-- Hourly electricity prices: <http://localhost:1881/api/electricity-prices>
 - Prometheus metrics: <http://localhost:1881/metrics>
 - Health: <http://localhost:1881/health>
 
@@ -57,19 +56,6 @@ old. The response is not cached. The dashboard polls battery readings every ten
 seconds after the preceding request completes and shows unavailable values on
 refresh failure. These values are read-only; wallbox mode and priority changes
 still require pressing Set.
-
-The Electricity prices panel shows Today followed by Tomorrow in one compact
-48-hour bar chart with a day divider and a shared scale in cents/kWh, using the existing tariff-adjusted OMIE
-prices. Hover, focus, or tap a bar for its exact price. Dates and hours are in
-Europe/Lisbon. `GET /api/electricity-prices` returns
-`{ "timeZone": "Europe/Lisbon", "days": [{ "date": "2026-11-07", "prices": [...] }, { "date": "2026-11-08", "prices": [...] }] }`.
-Each prices array contains 24 values indexed by local hour (0–23). Missing or
-nonfinite values are `null`; zero and negative prices remain valid. Missing hours
-appear as gaps, and an unavailable day has an explicit message. The endpoint
-reads cached prices, performs no external requests, and sends `Cache-Control:
-no-store`. The dashboard refreshes every minute after the preceding request
-completes; failed refreshes clear the chart and retry automatically. Price loading
-retains its existing hourly schedule and calculation.
 
 The battery panel displays the lowest minimum and highest maximum cell voltages
 observed over the last 12 hours, with two decimal places and a V suffix. Each
@@ -269,40 +255,6 @@ Keep the host's current `.env` and BMW tokens; do not restore old rotating token
 
 When rolling back across the mode renumbering, manually reselect both wallbox
 modes under the old numbering too; saved numbers are not translated.
-
-## Electricity price sources and refreshes
-
-Electricity prices load on startup from OMIE's public date-specific
-`marginalpdbc_YYYYMMDD.v` files, using the Portuguese price column. The loader
-checks OMIE's directory for corrected versions and tries version 1 if the
-listing is unavailable. If either requested market date fails validation or
-fetching, it tries REN's documented `ElectricityMarketPricesDaily` JSON API
-for today and tomorrow in Lisbon time. Direct OMIE values take precedence
-where both sources provide the same quarter. Requests time out after ten
-seconds; failed requests retry on the next scheduled refresh, without overlapping
-startup, manual or scheduled price loads.
-
-The scheduler checks every five minutes. Network refreshes run hourly when
-expected coverage is complete, and every five minutes when current-day coverage
-within the published market horizon is missing or tomorrow's publication is
-still missing after noon in Madrid.
-Manual task runs always refresh. Valid prices remain in memory through source
-failures; the cache is not persisted across restarts. Logs identify the source,
-date, file version where applicable, and number of quarters accepted.
-
-Market periods are converted from Madrid midnight using elapsed quarter-hours,
-then grouped by Lisbon hour before applying the existing tariff formula. The
-fixed 24-hour dashboard averages both occurrences of the repeated autumn hour;
-the nonexistent spring hour is unavailable. Only hours with all their expected
-quarters are shown. Unpublished prices remain `null` in the API and `NaN` in
-`ess_omie_price` metrics, rather than becoming zero.
-
-Tomorrow's final Lisbon hour (23:00–24:00) belongs to the following Madrid market
-day and normally remains unavailable until the next auction. It does not cause
-continued five-minute polling once the expected published horizon is complete.
-The refresh policy improves detection and resilience; neither source guarantees
-publication earlier than the other. See the [OMIE file directory](https://www.omie.es/es/file-access-list?realdir=marginalpdbc)
-and [REN API documentation](https://datahub.ren.pt/pt/instrucoes-api/).
 
 ## Solar forecast comparison
 

@@ -42,25 +42,17 @@ export enum WallboxLocation {
 }
 
 export interface GlobalState {
-  omieEntries: OmieEntry[];
   wallboxChargeMode: Map<WallboxLocation, WallboxChargeMode>;
   preferredWallboxLocation: WallboxLocation;
 }
 
 /**
- * Application settings and electricity prices.
+ * Application settings.
  */
 export const globals: GlobalState = {
-  omieEntries: [],
   preferredWallboxLocation: WallboxLocation.Inside,
   wallboxChargeMode: new Map([
     [WallboxLocation.Inside, WallboxChargeMode.Sun],
     [WallboxLocation.Outside, WallboxChargeMode.Sun],
   ]),
 };
-
-export interface OmieEntry {
-  date: Temporal.PlainDateTime;
-  // in cents per kwh
-  price: number;
-}

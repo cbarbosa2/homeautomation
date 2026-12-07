@@ -47,12 +47,6 @@ export const METRICS = {
       description: "Solar forecast in watt-hours",
       labels: ["day", "source"],
     },
-    ESS_OMIE_PRICE: {
-      name: "ess_omie_price",
-      title: "Omie Price",
-      description: "Omie price in cents",
-      labels: ["day", "hour"],
-    },
     ESS_BATTERY_MAX_CELL_VOLTAGE: {
       name: "ess_battery_max_cell_voltage",
       title: "Battery Max Cell Voltage",

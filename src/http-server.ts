@@ -104,13 +104,6 @@ export class HttpServer {
         );
       }
 
-      if (
-        url.pathname === "/api/electricity-prices" &&
-        request.method === "GET"
-      ) {
-        return this.handleGetElectricityPrices();
-      }
-
       if (url.pathname === "/api/solar-forecasts" && request.method === "GET") {
         return this.handleGetSolarForecasts();
       }
@@ -258,25 +251,6 @@ export class HttpServer {
           date: day.date.toString(),
         })),
       },
-      { headers: { "Cache-Control": "no-store" } },
-    );
-  }
-
-  private handleGetElectricityPrices(): Response {
-    const today = lisbonTime(systemClock()).toPlainDate();
-    const days = [today, today.add({ days: 1 })].map((date) => ({
-      date: date.toString(),
-      prices: Array.from({ length: 24 }, (_, hour) => {
-        const entry = globals.omieEntries.find(
-          (entry) =>
-            entry.date.toPlainDate().equals(date) && entry.date.hour === hour,
-        );
-        return entry && Number.isFinite(entry.price) ? entry.price : null;
-      }),
-    }));
-
-    return Response.json(
-      { timeZone: "Europe/Lisbon", days },
       { headers: { "Cache-Control": "no-store" } },
     );
   }

@@ -14,7 +14,6 @@ import {
   VICTRON_INSTALLATION_ID,
 } from "./constants.ts";
 import { SolarForecasts } from "./solar-forecasts/solar-forecasts.ts";
-import { LoadOmieTask } from "./tasks/load-omie-task.ts";
 import { scheduler } from "./task-scheduler.ts";
 import { SetSocLimitTask } from "./tasks/set-soc-limit-task.ts";
 import { globals, events, WallboxLocation } from "./globals.ts";
@@ -153,16 +152,6 @@ class HomeAutomationApp {
     void this.forecasts.refresh().catch((error) => {
       logError(`Error refreshing solar forecasts: ${error}`);
     });
-
-    const loadOmieTask = new LoadOmieTask(this.metrics);
-    scheduler.interval(
-      "Load omie",
-      Temporal.Duration.from({ minutes: 5 }),
-      () => {
-        return loadOmieTask.execute(false);
-      },
-      () => loadOmieTask.execute(),
-    );
 
     const setSocLimitTask = new SetSocLimitTask(
       this.mqttClient,

@@ -194,7 +194,6 @@ test("fresh control evidence recovers per reading and snapshots exclude settings
     globals.preferredWallboxLocation = L.Outside;
     deepStrictEqual(telemetry.snapshot(), snapshot);
     ok(!("preferredWallboxLocation" in snapshot));
-    ok(!("omieEntries" in snapshot));
   } finally {
     globals.preferredWallboxLocation = preference;
   }
