@@ -56,7 +56,7 @@ test("real forecast evidence rejects wrong dates, future/stale data and accepts 
         return Response.json({ result: { [target]: 0 } });
       }
       return Response.json({
-        records: { vrm_pv_charger_yield_fc: [[now.epochMilliseconds, 5000]] },
+        records: { solar_yield_forecast: [[now.epochMilliseconds, 5000]] },
       });
     },
     metrics: { setGauge: () => {} },

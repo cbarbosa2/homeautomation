@@ -260,7 +260,7 @@ modes under the old numbering too; saved numbers are not translated.
 
 The Solar forecast panel compares Forecast.Solar and Victron for today and the
 next three Europe/Lisbon dates. Paired bars share a kWh scale; hover, focus or tap
-for exact values. Victron uses the existing 1.5 adjustment for inverter production.
+for exact values. Victron uses VRM's combined `solar_yield_forecast` (`type=forecast`).
 Missing values appear as gaps; zero is a valid forecast. Each source displays its
 last successful update time. Provider failures retain the previous dated snapshot;
 values do not shift into a different date as midnight passes.
@@ -287,8 +287,8 @@ that freshness cutoff. Existing target calculations are unchanged.
 
 Forecast metrics deliberately retain their existing meaning: `ess_solar_forecast`
 with source `solarForecast` uses day indices 0–3 relative to Lisbon at fetch time,
-with zero for missing dates. Source `victron` uses provider-order indices and the
-legacy numeric 1.5 adjustment, even for values rejected by the dated display.
+with zero for missing dates. Source `victron` uses provider-order indices and
+JS numeric coercion, even for values rejected by the dated display.
 Previously emitted longer-index series are not removed by shorter responses.
 Metric write failures do not roll back already accepted dated snapshots. Changing
 these positional metric semantics is separate from dated forecast ownership.

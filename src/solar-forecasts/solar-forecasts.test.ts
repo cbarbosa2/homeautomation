@@ -18,8 +18,11 @@ function fixture() {
   };
   let victron: unknown = {
     records: {
-      vrm_pv_charger_yield_fc: [
-        [Temporal.Instant.from("2026-10-26T00:00:00Z").epochMilliseconds, 2000],
+      solar_yield_forecast: [
+        [
+          Temporal.Instant.from("2026-10-26T00:00:00Z").epochMilliseconds,
+          2000.9,
+        ],
         [Temporal.Instant.from("2026-10-24T23:00:00Z").epochMilliseconds, 0],
         [Temporal.Instant.from("2026-10-27T00:00:00Z").epochMilliseconds, null],
         [0, -1],
@@ -88,6 +91,8 @@ test("dated projections validate providers while keeping positional metric compa
     f.requests[0]?.url.pathname,
     "/test-solar/estimate/watthours/day/41.081591/-8.643748/13/12/8.2",
   );
+  equal(f.requests[1]?.url.searchParams.get("type"), "forecast");
+  equal(f.requests[1]?.url.searchParams.get("interval"), "days");
   equal(
     new Headers(f.requests[1]?.init?.headers).get("X-Authorization"),
     "Token test-victron",
@@ -102,7 +107,7 @@ test("dated projections validate providers while keeping positional metric compa
       ]),
     [
       ["2026-10-25", 0, 0],
-      ["2026-10-26", null, 3000],
+      ["2026-10-26", null, 2000],
       ["2026-10-27", 3200, null],
       ["2026-10-28", null, null],
     ],
@@ -114,11 +119,11 @@ test("dated projections validate providers while keeping positional metric compa
       ["solarForecast:1", 0],
       ["solarForecast:2", 3200],
       ["solarForecast:3", 0],
-      ["victron:0", 3000],
+      ["victron:0", 2000],
       ["victron:1", 0],
       ["victron:2", 0],
-      ["victron:3", -2],
-      ["victron:4", 1500],
+      ["victron:3", -1],
+      ["victron:4", 1000],
     ],
   );
   const display = f.forecasts.display(f.now);
@@ -160,7 +165,7 @@ test("source failures retain independent snapshots and empty successes replace t
   const first = f.now;
   f.now = f.now.add({ hours: 1 });
   f.solar = new Error("offline");
-  f.victron = { records: { vrm_pv_charger_yield_fc: [] } };
+  f.victron = { records: { solar_yield_forecast: [] } };
   await f.forecasts.refresh();
   equal(f.forecasts.display(f.now).updatedAt.forecastSolar, first);
   equal(f.forecasts.display(f.now).updatedAt.victron, f.now);
@@ -179,7 +184,7 @@ test("malformed source shapes retain state atomically and metric failures retain
   const first = f.forecasts.display(f.now);
   for (const value of [null, [], { result: null }, { result: [] }]) {
     f.solar = value;
-    f.victron = { records: { vrm_pv_charger_yield_fc: [null] } };
+    f.victron = { records: { solar_yield_forecast: [null] } };
     await f.forecasts.refresh();
     deepStrictEqual(f.forecasts.display(f.now), first);
   }
@@ -187,7 +192,7 @@ test("malformed source shapes retain state atomically and metric failures retain
   f.solar = { result: { "2026-10-25": 10 } };
   f.victron = {
     records: {
-      vrm_pv_charger_yield_fc: [
+      solar_yield_forecast: [
         [Temporal.Instant.from("2026-10-25T12:00:00Z").epochMilliseconds, 4],
       ],
     },
@@ -195,7 +200,7 @@ test("malformed source shapes retain state atomically and metric failures retain
   f.metricFails = true;
   await f.forecasts.refresh();
   equal(f.forecasts.display(f.now).days[0]?.forecastSolarWh, 10);
-  equal(f.forecasts.display(f.now).days[0]?.victronWh, 6);
+  equal(f.forecasts.display(f.now).days[0]?.victronWh, 4);
   deepStrictEqual(f.forecasts.display(f.now).updatedAt, {
     forecastSolar: f.now,
     victron: f.now,
@@ -208,20 +213,20 @@ test("nonfinite provider readings are unavailable; legacy metric coercion remain
   const stamp = f.now.epochMilliseconds;
   f.victron = {
     records: {
-      vrm_pv_charger_yield_fc: [
+      solar_yield_forecast: [
         [stamp, "2"],
         [stamp, undefined],
         [stamp, NaN],
         [stamp, Infinity],
         [stamp, 2],
-        [stamp, 3],
+        [stamp, 3.8],
       ],
     },
   };
   await f.forecasts.refresh();
   equal(f.forecasts.display(f.now).days[0]?.forecastSolarWh, null);
-  equal(f.forecasts.display(f.now).days[0]?.victronWh, 4);
-  equal(f.metrics.get("victron:0"), 3);
+  equal(f.forecasts.display(f.now).days[0]?.victronWh, 3);
+  equal(f.metrics.get("victron:0"), 2);
   ok(Number.isNaN(f.metrics.get("victron:1")));
   equal(f.metrics.get("victron:3"), Infinity);
 });
@@ -282,7 +287,7 @@ test("overlapping refresh callers share completion; handled failure permits the 
       if (fail) throw new Error("offline");
       return calls.length === 1
         ? gate.promise
-        : Response.json({ records: { vrm_pv_charger_yield_fc: [] } });
+        : Response.json({ records: { solar_yield_forecast: [] } });
     },
     metrics: { setGauge: () => {} },
     logError: () => {},

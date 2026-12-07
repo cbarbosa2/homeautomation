@@ -33,7 +33,7 @@ for (const signal of ["SIGINT", "SIGTERM"] as const) {
       globalThis.fetch = async (input, init) => {
         const url = new URL(input);
         if (url.hostname === 'api.forecast.solar') return Response.json({ result: {} });
-        if (url.hostname === 'vrmapi.victronenergy.com') return Response.json({ records: { vrm_pv_charger_yield_fc: [] } });
+        if (url.hostname === 'vrmapi.victronenergy.com') return Response.json({ records: { solar_yield_forecast: [] } });
         if (!String(input).startsWith('https://api.jsonbin.io/v3/b/')) throw new Error('Unexpected network request');
         if (init?.method === 'PUT') {
           await new Promise(resolve => setTimeout(resolve, 200));
@@ -138,7 +138,7 @@ test("forecast startup remains nonblocking and manual/scheduled overlaps share i
       }
       if (url.hostname === 'vrmapi.victronenergy.com') {
         victron++;
-        return Response.json({records:{vrm_pv_charger_yield_fc:[]}});
+        return Response.json({records:{solar_yield_forecast:[]}});
       }
       if (url.hostname === 'api.jsonbin.io') return Response.json({inside:2,outside:2});
       throw new Error('Unexpected fetch');
@@ -241,7 +241,7 @@ for (const fail of [false, true]) {
         const url = new URL(input);
         if (url.hostname === 'api.jsonbin.io') return Response.json({inside:2,outside:2});
         if (url.hostname === 'api.forecast.solar') return Response.json({result:{}});
-        if (url.hostname === 'vrmapi.victronenergy.com') return Response.json({records:{vrm_pv_charger_yield_fc:[]}});
+        if (url.hostname === 'vrmapi.victronenergy.com') return Response.json({records:{solar_yield_forecast:[]}});
         throw new Error('Unexpected fetch');
       };
       await import(${JSON.stringify(bootstrap)});

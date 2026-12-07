@@ -277,12 +277,12 @@ test("solar forecasts API aligns four Lisbon dates and keeps missing, zero and i
             }
           : {
               records: {
-                vrm_pv_charger_yield_fc: populated
+                solar_yield_forecast: populated
                   ? [
                       [
                         Temporal.Instant.from("2026-07-02T23:00:00Z")
                           .epochMilliseconds,
-                        5000 / 1.5,
+                        5000,
                       ],
                     ]
                   : [],

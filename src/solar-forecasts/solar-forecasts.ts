@@ -156,7 +156,7 @@ export class SolarForecasts {
     const start = Math.floor(midnight.epochMilliseconds / 1000);
     const end = Math.floor(midnight.add({ days: 4 }).epochMilliseconds / 1000);
     const response = await this.dependencies.fetch(
-      `https://vrmapi.victronenergy.com/v2/installations/${this.dependencies.victronInstallationId}/stats?type=custom&attributeCodes[]=vrm_pv_charger_yield_fc&interval=days&start=${start}&end=${end}`,
+      `https://vrmapi.victronenergy.com/v2/installations/${this.dependencies.victronInstallationId}/stats?type=forecast&interval=days&start=${start}&end=${end}`,
       {
         headers: {
           "X-Authorization": `Token ${this.dependencies.victronApiKey}`,
@@ -166,7 +166,7 @@ export class SolarForecasts {
     if (!response.ok) throw new Error(`HTTP error! status: ${response.status}`);
 
     const { records: rawRecords } = object(await response.json());
-    const { vrm_pv_charger_yield_fc: records } = object(rawRecords);
+    const { solar_yield_forecast: records } = object(rawRecords);
     if (!Array.isArray(records) || !records.every(Array.isArray)) {
       throw new Error("Invalid Victron forecast records");
     }
@@ -185,8 +185,7 @@ export class SolarForecasts {
         const date = lisbonTime(
           Temporal.Instant.fromEpochMilliseconds(timestamp),
         ).toPlainDate();
-        const adjusted = Math.floor(energy * 1.5);
-        if (Number.isFinite(adjusted)) values.set(date.toString(), adjusted);
+        values.set(date.toString(), Math.floor(energy));
       } catch {
         // Invalid timestamps cannot shift later records into their position.
       }
@@ -197,7 +196,7 @@ export class SolarForecasts {
     // Monitoring compatibility: provider-order indices and JS numeric coercion.
     // This deliberately differs from the validated dated display projection.
     const legacyMetricValues = records.map((record) =>
-      Math.floor((record[1] as number) * 1.5),
+      Math.floor(record[1] as number),
     );
     this.publishMetrics(legacyMetricValues, "victron");
   }

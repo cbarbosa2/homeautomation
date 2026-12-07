@@ -90,7 +90,7 @@ test("forecast request uses the configured installation ID", async () => {
       return Response.json(
         requested.length === 1
           ? { result: {} }
-          : { records: { vrm_pv_charger_yield_fc: [] } },
+          : { records: { solar_yield_forecast: [] } },
       );
     },
     metrics: { setGauge: () => {} },
