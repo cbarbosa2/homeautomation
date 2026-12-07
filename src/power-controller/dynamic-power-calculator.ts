@@ -61,6 +61,7 @@ export function powerResources(state: InputState) {
   );
   const valid = validTelemetry(state);
   return {
+    valid,
     automatic,
     measured,
     installation: valid
@@ -196,13 +197,21 @@ export function calculatePowerTargets(
       locations: resources.automatic,
       watts: resources.solar,
     });
+  const batteryAvailable = resources.valid
+    ? Math.max(
+        0,
+        MAX_GRID_AMPS * SYSTEM_VOLTAGE -
+          (state.gridPower as number) +
+          Math.max(0, state.batteryPower as number),
+      )
+    : remaining;
   return {
     insideWallboxAmps: targets.get(Location.Inside),
     outsideWallboxAmps: targets.get(Location.Outside),
     batteryChargePower:
       batteryActive && (state.batterySupportWatts ?? 0) > 0
         ? 0
-        : Math.floor(Math.min(MAX_BATTERY_CHARGE_POWER, remaining)),
+        : Math.floor(Math.min(MAX_BATTERY_CHARGE_POWER, batteryAvailable)),
     sharedBudgetWatts: resources.installation,
     supplyConstraints: constraints,
     unrestrictedLocations: LOCATIONS.filter(

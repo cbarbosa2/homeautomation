@@ -36,11 +36,11 @@ export function state(): InputState {
   };
 }
 
-test("one grid budget gives Inside 20 A and battery the unusable start remainder", () => {
+test("one grid budget gives Inside 20 A while battery ignores unmeasured wallbox allocation", () => {
   const result = calculatePowerTargets(state());
   assertEquals(result.insideWallboxAmps, 20);
   assertEquals(result.outsideWallboxAmps, 0);
-  assertEquals(result.batteryChargePower, 1920);
+  assertEquals(result.batteryChargePower, 6240);
 });
 
 import { CommandBuilder } from "./command-builder.ts";

@@ -336,3 +336,64 @@ test("battery reduction releases capacity despite changing targets and staggered
     ),
   );
 });
+
+test("battery and wallbox reservations are decoupled in CommandBuilder", () => {
+  const builder = new CommandBuilder();
+  const state = createSystemState({
+    batteryMaxChargePower: 6240,
+    batteryPower: 6240,
+    wallboxVictronStatus: new Map([
+      [WallboxLocation.Inside, WallboxStatus.Connected],
+      [WallboxLocation.Outside, WallboxStatus.Disconnected],
+    ]),
+    wallboxPower: new Map([
+      [WallboxLocation.Inside, 0],
+      [WallboxLocation.Outside, 0],
+    ]),
+    wallboxSetCurrent: new Map([
+      [WallboxLocation.Inside, 10],
+      [WallboxLocation.Outside, 10],
+    ]),
+    wallboxStartStop: new Map([
+      [WallboxLocation.Inside, 0],
+      [WallboxLocation.Outside, 0],
+    ]),
+  });
+
+  // Wallbox starts immediately even while battery is charging at 6240 W.
+  const startCommands = builder.createCommandsFromPowerSettings(
+    state,
+    createTargets({
+      insideWallboxAmps: 20,
+      batteryChargePower: 6240,
+      sharedBudgetWatts: 6720,
+    }),
+  );
+  assert(
+    startCommands.some(
+      (c) => c.type === CommandType.InsideCurrent && c.value === 20,
+    ),
+  );
+  assert(
+    startCommands.some(
+      (c) => c.type === CommandType.InsideStartStop && c.value === 1,
+    ),
+  );
+
+  // Battery can still raise its charge power despite the active wallbox reservation.
+  state.batteryMaxChargePower = 1920;
+  state.batteryPower = 1920;
+  const batteryCommands = builder.createCommandsFromPowerSettings(
+    state,
+    createTargets({
+      insideWallboxAmps: 20,
+      batteryChargePower: 6240,
+      sharedBudgetWatts: 6720,
+    }),
+  );
+  assert(
+    batteryCommands.some(
+      (c) => c.type === CommandType.BatteryMaxChargePower && c.value === 6240,
+    ),
+  );
+});

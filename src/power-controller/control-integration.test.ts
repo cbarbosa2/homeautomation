@@ -156,7 +156,7 @@ test("cycle stops a pending start before telemetry arrives", async () => {
   h.modes.set(L.Inside, Mode.Sun);
   const writes = await h.tick();
   assert(has(writes, inside("StartStop"), 0));
-  assert(has(writes, P.batteryMaxChargePower, 0));
+  assert(!has(writes, P.batteryMaxChargePower, 0));
 });
 
 test("cycle reserves capacity until both settings and measured power confirm reduction", async () => {
@@ -302,11 +302,32 @@ test("conservative allocation still enforces solar eligibility and funds battery
 
 test("cycle publishes reductions before increases", async () => {
   const h = installation();
-  h.values.set(P.batteryMaxChargePower, 2400);
+  h.values.set(P.batteryMaxChargePower, 3000);
+  h.values.set(P.gridPower, 4320);
   h.refresh();
   const writes = await h.tick();
-  assertEquals(writes[0], { path: P.batteryMaxChargePower, value: 1920 });
+  assertEquals(writes[0], { path: P.batteryMaxChargePower, value: 2400 });
   assert(has(writes.slice(1), inside("StartStop"), 1));
+});
+
+test("battery charges at 26 A when car does not start, and throttles once car draws power", async () => {
+  const h = installation();
+  h.values.set(P.batteryMaxChargePower, 0);
+  h.refresh();
+  const firstWrites = await h.tick();
+  assert(has(firstWrites, inside("StartStop"), 1));
+  assert(has(firstWrites, P.batteryMaxChargePower, 6240));
+
+  // Battery ramps to 6240 W while car still draws 0 W, then car starts drawing 4800 W.
+  h.values.set(P.batteryMaxChargePower, 6240);
+  h.values.set(P.batteryPower, 6240);
+  h.values.set(inside("Status"), S.Charging);
+  h.values.set(inside("Power"), 4800);
+  h.values.set(P.gridPower, 6240 + 4800);
+  h.advance();
+  h.refresh();
+  const secondWrites = await h.tick();
+  assert(has(secondWrites, P.batteryMaxChargePower, 1920));
 });
 
 test("cycle checks live Manual mode during publication using its injected reader", async () => {

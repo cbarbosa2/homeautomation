@@ -103,27 +103,27 @@ export class CommandBuilder {
     const increases: PowerCommand[] = [];
     for (const [device, wanted] of desired) {
       const reservation = this.reservations.get(device) as Reservation;
-      const others = [...this.reservations].reduce(
-        (sum, [d, r]) =>
-          sum +
-          (d === device
-            ? 0
-            : Math.max(
-                0,
-                r.watts -
-                  (d !== "battery" &&
-                  state.wallboxChargeMode?.get(d) === Mode.Manual
-                    ? (state.wallboxPower.get(d) ?? 0)
-                    : 0),
-              )),
-        0,
-      );
-      const headroom = Math.max(
-        0,
-        (targets.sharedBudgetWatts ?? Infinity) - others,
-      );
-      let watts = Math.min(wanted, headroom);
+      let watts = wanted;
       if (device !== "battery") {
+        const others = [...this.reservations].reduce(
+          (sum, [d, r]) =>
+            sum +
+            (d === device || d === "battery"
+              ? 0
+              : Math.max(
+                  0,
+                  r.watts -
+                    (state.wallboxChargeMode?.get(d) === Mode.Manual
+                      ? (state.wallboxPower.get(d) ?? 0)
+                      : 0),
+                )),
+          0,
+        );
+        const headroom = Math.max(
+          0,
+          (targets.sharedBudgetWatts ?? Infinity) - others,
+        );
+        watts = Math.min(wanted, headroom);
         for (const constraint of targets.supplyConstraints ?? []) {
           // Unrestricted requests still count against limited EVs' reservations,
           // but are bounded themselves only by installation headroom.
@@ -136,15 +136,15 @@ export class CommandBuilder {
           );
           watts = Math.min(watts, Math.max(0, constraint.watts - committed));
         }
-      }
-      if (device !== "battery") {
         const amps = wallboxAmps(
           device,
           state.wallboxVictronStatus.get(device),
           watts,
         );
         watts = amps * SYSTEM_VOLTAGE;
-      } else watts = Math.floor(watts);
+      } else {
+        watts = Math.floor(watts);
+      }
       const destination = watts <= reservation.watts ? reductions : increases;
       if (device === "battery") {
         if (

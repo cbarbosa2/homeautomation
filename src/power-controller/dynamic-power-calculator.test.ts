@@ -161,7 +161,40 @@ test("batteryChargePower with car charging", () => {
 
   const result = calculatePowerTargets(state);
   assertEquals(result.insideWallboxAmps, 20);
-  assertEquals(result.batteryChargePower, MAX_BATTERY_CHARGE_POWER - 20 * 240);
+  assertEquals(result.batteryChargePower, 28 * 240 - 18 * 240);
+});
+
+test("batteryChargePower disregards allocated wallbox power when car is not drawing", () => {
+  const state = {
+    ...createDefaultState(),
+    gridPower: 0,
+    timeOfDay: Temporal.PlainTime.from("23:00"),
+    batterySOC: 5,
+  };
+  state.wallboxChargeMode.set(WallboxLocation.Inside, WallboxChargeMode.Max);
+  state.wallboxChargeMode.set(WallboxLocation.Outside, WallboxChargeMode.Max);
+
+  const result = calculatePowerTargets(state);
+  assertEquals(result.insideWallboxAmps, 20);
+  assertEquals(result.batteryChargePower, MAX_BATTERY_CHARGE_POWER);
+  assertEquals(result.batteryChargePower, 26 * 240);
+});
+
+test("batteryChargePower throttles once car draws power while battery is charging", () => {
+  const state = {
+    ...createDefaultState(),
+    gridPower: 6240 + 2400,
+    batteryPower: 6240,
+    timeOfDay: Temporal.PlainTime.from("23:00"),
+    batterySOC: 5,
+  };
+  state.wallboxPower.set(WallboxLocation.Inside, 2400);
+  state.wallboxChargeMode.set(WallboxLocation.Inside, WallboxChargeMode.Max);
+  state.wallboxChargeMode.set(WallboxLocation.Outside, WallboxChargeMode.Sun);
+
+  const result = calculatePowerTargets(state);
+  assertEquals(result.insideWallboxAmps, 20);
+  assertEquals(result.batteryChargePower, 28 * 240 - 2400);
 });
 
 test("wallbox amps with excess battery power", () => {

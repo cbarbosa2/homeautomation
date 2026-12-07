@@ -110,7 +110,7 @@ The preference is retained when that vehicle is fully charged, disconnected, enc
 
 Persist the preference together with both modes and restore it on restart. Loading modes at startup does not count as setting them. Inside is preferred when no valid saved preference exists. Charging-start order does not affect priority.
 
-Eligible automatic wallboxes receive power in priority order; battery charging receives the remainder. This order also applies within the conservative 12 A shared budget.
+Eligible automatic wallboxes receive power in priority order. With fresh telemetry, battery charging disregards allocated automatic wallbox power and wallbox reservations, taking remaining installation headroom from measured grid and battery power up to its **26 A** maximum (while still dropping to **0 W** during active battery-supported EV operation); 1-second re-evaluation throttles battery charging once a vehicle actually draws power. Within the conservative 12 A shared budget, eligible automatic wallboxes still claim power first and battery charging receives the remainder.
 
 ## Overnight battery target
 
@@ -138,7 +138,7 @@ This reserves energy for the next day while allowing overnight consumption and l
 
 - Start charging only with at least **10 A** available.
 - Once charging, continue at **7 A** or above; stop below that threshold.
-- Maximum current: **20 A inside**, **32 A outside**.
+- Maximum current: **20 A inside**, **32 A outside**, **26 A battery charging**.
 
 ## Grid protection
 
