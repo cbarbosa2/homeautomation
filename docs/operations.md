@@ -148,11 +148,14 @@ confirmation and increase smoothing still apply when the delay expires. See
 response times and retained 15-tick increase smoothing need observation after deployment; automated validation uses
 simulated devices and never sends hardware commands.
 
-SOC actions run at Lisbon 22:01 and 08:00, including DST. The evening job requires
-fresh battery SOC and tomorrow's date-specific Forecast.Solar result (Wh, fetched
-within six hours). Missing inputs retain the existing target and retry every five
-minutes until Lisbon midnight. Restarting discards retries and does not catch up
-missed actions. Forecast fetching remains hourly.
+SOC actions run at Lisbon 22:01 and 08:00, including DST. The evening job uses
+tomorrow's date-specific forecast (Forecast.Solar first, falling back to
+Victron, each valid when fetched within six hours) and current battery SOC
+(falling back to 10% when unavailable or invalid). When no valid forecast is
+available, it publishes the seasonal floor (30% from October 15 through
+February, otherwise 10%) once on the first failure and retries every five
+minutes until Lisbon 00:01 (inclusive). Restarting discards retries and does not
+catch up missed actions. Forecast fetching remains hourly.
 
 ### Device protocol assumptions
 
@@ -281,9 +284,11 @@ attempt; handled provider failures still count as a completed task. Empty succes
 results replace that source's snapshot. Individual impossible ISO forecast dates
 are skipped; malformed top-level responses retain the previous snapshot.
 
-The overnight target uses only Forecast.Solar for the exact required date, fetched
-no more than six hours ago and not in the future. Display retention does not apply
-that freshness cutoff. Existing target calculations are unchanged.
+The overnight target prefers Forecast.Solar for the exact required date and
+falls back to Victron when Forecast.Solar is missing, invalid, or stale,
+requiring the chosen provider's snapshot to be fetched no more than six hours
+ago and not in the future. Display retention does not apply that freshness
+cutoff. Existing target calculations are unchanged.
 
 Forecast metrics deliberately retain their existing meaning: `ess_solar_forecast`
 with source `solarForecast` uses day indices 0–3 relative to Lisbon at fetch time,

@@ -59,11 +59,11 @@ export class SolarForecasts {
     return refresh;
   }
 
-  forMinimumSoc(
-    date: Temporal.PlainDate,
+  private freshValue(
+    snapshot: Snapshot | undefined,
+    key: string,
     at: Temporal.Instant,
   ): number | undefined {
-    const snapshot = this.forecastSolar;
     if (
       !snapshot ||
       Temporal.Instant.compare(at, snapshot.fetchedAt) < 0 ||
@@ -71,7 +71,18 @@ export class SolarForecasts {
     )
       return undefined;
 
-    return snapshot.values.get(date.withCalendar("iso8601").toString());
+    return snapshot.values.get(key);
+  }
+
+  forMinimumSoc(
+    date: Temporal.PlainDate,
+    at: Temporal.Instant,
+  ): number | undefined {
+    const key = date.withCalendar("iso8601").toString();
+    return (
+      this.freshValue(this.forecastSolar, key, at) ??
+      this.freshValue(this.victron, key, at)
+    );
   }
 
   display(at: Temporal.Instant): ForecastDisplay {

@@ -107,17 +107,17 @@ test("real forecast evidence rejects wrong dates, future/stale data and accepts 
   );
   now = now.add({ minutes: 1 });
   await retryTask.tick();
-  assertEquals(values, []);
+  assertEquals(values, [10]);
   target = "2026-08-02";
   await forecasts.refresh();
   solarFails = true;
   await forecasts.refresh();
   now = now.add({ minutes: 5 });
   await retryTask.tick();
-  assertEquals(values, [47.5]);
+  assertEquals(values, [10, 47.5]);
 });
 
-test("missing evening inputs retry every five minutes with current SOC and fixed forecast date", async () => {
+test("missing forecast retries every five minutes with current SOC and fixed forecast date", async () => {
   let now = Temporal.Instant.from("2026-01-01T22:00:00Z");
   let soc: number | undefined;
   let forecast: number | undefined;
@@ -139,24 +139,24 @@ test("missing evening inputs retry every five minutes with current SOC and fixed
   );
   now = now.add({ minutes: 1 });
   await task.tick();
-  assertEquals(values, []);
+  assertEquals(values, [30]);
   soc = 90;
   forecast = 0;
   now = now.add({ minutes: 4 });
   await task.tick();
-  assertEquals(values, []);
+  assertEquals(values, [30]);
   now = now.add({ minutes: 1 });
   await task.tick();
-  assertEquals(values, [70]);
+  assertEquals(values, [30, 70]);
   now = now.add({ minutes: 5 });
   await task.tick();
-  assertEquals(values, [70]);
+  assertEquals(values, [30, 70]);
   assertEquals(dates, ["2026-01-02", "2026-01-02"]);
 });
 
-test("retries stop at midnight and the running service resets at Lisbon 08:00", async () => {
+test("retries continue through Lisbon 00:01, stop at 00:02, and reset at Lisbon 08:00", async () => {
   let now = Temporal.Instant.from("2026-07-01T21:00:00Z");
-  let soc: number | undefined;
+  let forecast: number | undefined;
   const values: unknown[] = [];
   const task = new SetSocLimitTask(
     {
@@ -166,18 +166,26 @@ test("retries stop at midnight and the running service resets at Lisbon 08:00", 
       },
     },
     () => now,
-    () => soc,
-    () => 0,
+    () => 50,
+    () => forecast,
   );
   now = now.add({ minutes: 1 });
   await task.tick();
-  now = Temporal.Instant.from("2026-07-01T23:00:00Z");
-  soc = 50;
+  assertEquals(values, [10]);
+  // 00:00 Lisbon: still pending, no retry yet (retryAt is 22:06 -> let's jump to 00:01)
+  now = Temporal.Instant.from("2026-07-01T23:01:00Z");
   await task.tick();
-  assertEquals(values, []);
+  // Still missing forecast at 00:01 -> fallback not republished.
+  assertEquals(values, [10]);
+  // 00:02 Lisbon: retries expired even after forecast arrives.
+  now = Temporal.Instant.from("2026-07-01T23:02:00Z");
+  forecast = 0;
+  await task.tick();
+  assertEquals(values, [10]);
+  // 08:00 Lisbon: morning reset to 5%.
   now = Temporal.Instant.from("2026-07-02T07:00:00Z");
   await task.tick();
-  assertEquals(values, [5]);
+  assertEquals(values, [10, 5]);
 });
 
 test("restart does not catch up evening or morning actions or resume retries", async () => {
@@ -277,4 +285,233 @@ test("evening lookup derives its default date and evidence instant from one cloc
   await task.executeInEvening();
   assertEquals(calls, 1);
   assertEquals(observed, ["2026-08-01", now.toString()]);
+});
+
+test("missing or invalid battery SOC falls back to 10% without failing", async () => {
+  const now = Temporal.Instant.from("2026-01-01T22:01:00Z");
+  const expected = calculateEveningSOC(10, 5, now);
+  for (const invalidSoc of [undefined, Number.NaN, -1, 101]) {
+    let clockNow = Temporal.Instant.from("2026-01-01T22:00:00Z");
+    const values: unknown[] = [];
+    let forecastCalls = 0;
+    const task = new SetSocLimitTask(
+      {
+        publishJson: async (_, data) => {
+          const { value } = data;
+          values.push(value);
+        },
+      },
+      () => clockNow,
+      () => invalidSoc,
+      () => {
+        forecastCalls++;
+        return 5000;
+      },
+    );
+    clockNow = now;
+    await task.tick();
+    assertEquals(values, [expected]);
+    // Succeeded on first try, so no retry at +5 minutes.
+    clockNow = clockNow.add({ minutes: 5 });
+    await task.tick();
+    assertEquals(values, [expected]);
+    assertEquals(forecastCalls, 1);
+  }
+});
+
+test("seasonal floor fallback is published only on the first failure, not on retries", async () => {
+  let now = Temporal.Instant.from("2026-12-17T22:00:00Z");
+  let forecast: number | undefined;
+  const values: unknown[] = [];
+  const task = new SetSocLimitTask(
+    {
+      publishJson: async (_, data) => {
+        const { value } = data;
+        values.push(value);
+      },
+    },
+    () => now,
+    () => 41,
+    () => forecast,
+  );
+  now = now.add({ minutes: 1 });
+  await task.tick();
+  assertEquals(values, [30]);
+  now = now.add({ minutes: 5 });
+  await task.tick();
+  assertEquals(values, [30]);
+  now = now.add({ minutes: 5 });
+  await task.tick();
+  assertEquals(values, [30]);
+  forecast = 5301;
+  now = now.add({ minutes: 5 });
+  await task.tick();
+  const expected = calculateEveningSOC(41, 5.301, now);
+  assertEquals(values, [30, expected]);
+  now = now.add({ minutes: 5 });
+  await task.tick();
+  assertEquals(values, [30, expected]);
+});
+
+test("retries through Lisbon 00:01 catch post-midnight forecast recovery despite cron jitter", async () => {
+  let now = Temporal.Instant.from("2026-12-17T22:00:00Z");
+  let forecast: number | undefined;
+  const dates: string[] = [];
+  const values: unknown[] = [];
+  const task = new SetSocLimitTask(
+    {
+      publishJson: async (_, data) => {
+        const { value } = data;
+        values.push(value);
+      },
+    },
+    () => now,
+    () => 41,
+    (date) => {
+      dates.push(date.toString());
+      return forecast;
+    },
+  );
+  // 22:01 -> publishes seasonal floor once.
+  now = Temporal.Instant.from("2026-12-17T22:01:00.250Z");
+  await task.tick();
+  assertEquals(values, [30]);
+  // 23:56 with late sub-second jitter -> still fails, does not republish fallback.
+  now = Temporal.Instant.from("2026-12-17T23:56:00.250Z");
+  await task.tick();
+  assertEquals(values, [30]);
+  // 00:00 -> pending retained (not expired at midnight).
+  now = Temporal.Instant.from("2026-12-18T00:00:00.010Z");
+  await task.tick();
+  assertEquals(values, [30]);
+  // Forecast recovers at 00:00:19; 00:01 fires earlier within the second than 23:56.
+  forecast = 5301;
+  now = Temporal.Instant.from("2026-12-18T00:01:00.010Z");
+  await task.tick();
+  const expected = calculateEveningSOC(41, 5.301, now);
+  assertEquals(values, [30, expected]);
+  assertEquals(dates, ["2026-12-18", "2026-12-18", "2026-12-18"]);
+});
+
+test("Victron forecast fallback satisfies evening target and stops retries", async () => {
+  let now = Temporal.Instant.from("2026-12-17T22:00:00Z");
+  let victronAvailable = false;
+  const forecasts = new SolarForecasts({
+    forecastSolarApiKey: "",
+    victronApiKey: "",
+    victronInstallationId: "1",
+    clock: () => now,
+    fetch: async (input) => {
+      if (String(input).includes("api.forecast.solar")) {
+        throw new Error("HTTP error! status: 502");
+      }
+      if (!victronAvailable) throw new Error("offline");
+      return Response.json({
+        records: {
+          solar_yield_forecast: [
+            [
+              Temporal.Instant.from("2026-12-18T00:00:00Z").epochMilliseconds,
+              5000,
+            ],
+          ],
+        },
+      });
+    },
+    metrics: { setGauge: () => {} },
+    logError: () => {},
+  });
+  const values: unknown[] = [];
+  const task = new SetSocLimitTask(
+    {
+      publishJson: async (_, data) => {
+        const { value } = data;
+        values.push(value);
+      },
+    },
+    () => now,
+    () => 40,
+    (date, at) => forecasts.forMinimumSoc(date, at),
+  );
+  now = Temporal.Instant.from("2026-12-17T22:01:00Z");
+  await task.tick();
+  assertEquals(values, [30]);
+  now = Temporal.Instant.from("2026-12-17T23:02:00Z");
+  victronAvailable = true;
+  await forecasts.refresh();
+  now = Temporal.Instant.from("2026-12-17T23:06:00Z");
+  await task.tick();
+  const expected = calculateEveningSOC(40, 5, now);
+  assertEquals(values, [30, expected]);
+  // Stops retrying after Victron succeeds.
+  now = Temporal.Instant.from("2026-12-17T23:11:00Z");
+  await task.tick();
+  assertEquals(values, [30, expected]);
+});
+
+test("seasonal floor fallback honors date boundaries and reads clock once", async () => {
+  for (const [time, expected] of [
+    ["2026-10-14T21:01:00Z", 10],
+    ["2026-10-15T21:01:00Z", 30],
+    ["2026-02-28T22:01:00Z", 30],
+    ["2026-03-01T22:01:00Z", 10],
+  ] as const) {
+    let calls = 0;
+    const now = Temporal.Instant.from(time);
+    const values: unknown[] = [];
+    const task = new SetSocLimitTask(
+      {
+        publishJson: async (_, data) => {
+          const { value } = data;
+          values.push(value);
+        },
+      },
+      () => {
+        calls++;
+        return now;
+      },
+      () => 50,
+      () => undefined,
+    );
+    calls = 0;
+    assertEquals(
+      await task.executeInEvening(undefined, { fallback: true }),
+      false,
+    );
+    assertEquals(calls, 1);
+    assertEquals(values, [expected]);
+  }
+});
+
+test("failed MQTT publish on first fallback retries fallback once MQTT recovers", async () => {
+  let now = Temporal.Instant.from("2026-01-01T22:00:00Z");
+  let mqttFails = true;
+  let forecast: number | undefined;
+  const values: unknown[] = [];
+  const task = new SetSocLimitTask(
+    {
+      publishJson: async (_, data) => {
+        if (mqttFails) throw new Error("publish failed");
+        const { value } = data;
+        values.push(value);
+      },
+    },
+    () => now,
+    () => 50,
+    () => forecast,
+  );
+  now = now.add({ minutes: 1 });
+  await assertRejects(() => task.tick(), /publish failed/);
+  assertEquals(values, []);
+  mqttFails = false;
+  now = now.add({ minutes: 5 });
+  await task.tick();
+  assertEquals(values, [30]);
+  // Already published fallback -> next failed retry does not republish it.
+  now = now.add({ minutes: 5 });
+  await task.tick();
+  assertEquals(values, [30]);
+  forecast = 0;
+  now = now.add({ minutes: 5 });
+  await task.tick();
+  assertEquals(values, [30, calculateEveningSOC(50, 0, now)]);
 });

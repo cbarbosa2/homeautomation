@@ -4,18 +4,21 @@ import type { MqttClient } from "../mqtt-client.ts";
 import { Temporal } from "../temporal.ts";
 import { finite } from "../utils/index.ts";
 
+export function seasonalFloor(instant: Temporal.Instant): number {
+  const today = lisbonTime(instant);
+  return today.month < 3 ||
+    today.month > 10 ||
+    (today.month === 10 && today.day >= 15)
+    ? 30
+    : 10;
+}
+
 export function calculateEveningSOC(
   soc: number,
   forecastKwh: number,
   instant: Temporal.Instant,
 ): number {
-  const today = lisbonTime(instant);
-  const floor =
-    today.month < 3 ||
-    today.month > 10 ||
-    (today.month === 10 && today.day >= 15)
-      ? 30
-      : 10;
+  const floor = seasonalFloor(instant);
   const energy = forecastKwh * 0.95;
   const lower = floor - (100 * (energy - 15)) / 40;
   const upper = 85 - (100 * (energy - 2)) / 40;
@@ -35,9 +38,10 @@ export class SetSocLimitTask {
   private lastMinute: Temporal.Instant;
   private pending:
     | {
-        eveningDate: Temporal.PlainDate;
         targetDate: Temporal.PlainDate;
+        retryUntil: Temporal.Instant;
         retryAt: Temporal.Instant;
+        fallbackPublished: boolean;
       }
     | undefined;
 
@@ -63,21 +67,23 @@ export class SetSocLimitTask {
 
   public async executeInEvening(
     targetDate?: Temporal.PlainDate,
+    { fallback = false }: { fallback?: boolean } = {},
   ): Promise<boolean> {
     const now = this.clock();
-    const soc = this.readSoc();
+    const rawSoc = this.readSoc();
+    const soc = finite(rawSoc) && rawSoc >= 0 && rawSoc <= 100 ? rawSoc : 10;
     const wattHours = this.readForecast(
       targetDate ?? lisbonTime(now).toPlainDate().add({ days: 1 }),
       now,
     );
-    if (
-      !finite(soc) ||
-      soc < 0 ||
-      soc > 100 ||
-      !finite(wattHours) ||
-      wattHours < 0
-    )
+    if (!finite(wattHours) || wattHours < 0) {
+      if (fallback) {
+        await this.mqttClient.publishJson(this.topic, {
+          value: seasonalFloor(now),
+        });
+      }
       return false;
+    }
 
     await this.mqttClient.publishJson(this.topic, {
       value: calculateEveningSOC(soc, wattHours / 1000, now),
@@ -95,23 +101,41 @@ export class SetSocLimitTask {
     if (Temporal.Instant.compare(minute, this.lastMinute) <= 0) return;
     this.lastMinute = minute;
     const now = lisbonTime(instant);
-    const date = now.toPlainDate();
-    if (!this.pending?.eveningDate.equals(date)) this.pending = undefined;
+    if (
+      this.pending &&
+      Temporal.Instant.compare(minute, this.pending.retryUntil) > 0
+    ) {
+      this.pending = undefined;
+    }
     if (now.hour === 8 && now.minute === 0) await this.executeInMorning();
     if (now.hour === 22 && now.minute === 1) {
+      const targetDate = now.toPlainDate().add({ days: 1 });
       this.pending = {
-        eveningDate: date,
-        targetDate: now.toPlainDate().add({ days: 1 }),
-        retryAt: instant,
+        targetDate,
+        retryUntil: targetDate
+          .toZonedDateTime({
+            timeZone: "Europe/Lisbon",
+            plainTime: Temporal.PlainTime.from({ hour: 0, minute: 1 }),
+          })
+          .toInstant(),
+        retryAt: minute,
+        fallbackPublished: false,
       };
     }
     if (
       this.pending &&
-      Temporal.Instant.compare(instant, this.pending.retryAt) >= 0
+      Temporal.Instant.compare(minute, this.pending.retryAt) >= 0
     ) {
-      this.pending.retryAt = instant.add({ minutes: 5 });
-      if (await this.executeInEvening(this.pending.targetDate)) {
+      this.pending.retryAt = minute.add({ minutes: 5 });
+      const shouldFallback = !this.pending.fallbackPublished;
+      if (
+        await this.executeInEvening(this.pending.targetDate, {
+          fallback: shouldFallback,
+        })
+      ) {
         this.pending = undefined;
+      } else if (shouldFallback) {
+        this.pending.fallbackPublished = true;
       }
     }
   }

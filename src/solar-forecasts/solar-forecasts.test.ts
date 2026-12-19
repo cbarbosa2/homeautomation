@@ -138,25 +138,69 @@ test("dated projections validate providers while keeping positional metric compa
   equal(f.requests.length, calls);
 });
 
-test("control lookup selects only Forecast.Solar by calendar date and inclusive six-hour freshness", async () => {
+test("control lookup prefers Forecast.Solar and falls back to fresh Victron by calendar date", async () => {
   const f = fixture();
   await f.forecasts.refresh();
   const date = Temporal.PlainDate.from("2026-10-25");
   equal(f.forecasts.forMinimumSoc(date.withCalendar("gregory"), f.now), 0);
-  equal(f.forecasts.forMinimumSoc(date.add({ days: 1 }), f.now), undefined);
+  // Forecast.Solar has -1 (invalid) for 2026-10-26; Victron has fresh 2000.
+  equal(
+    f.forecasts.forMinimumSoc(
+      date.add({ days: 1 }).withCalendar("gregory"),
+      f.now,
+    ),
+    2000,
+  );
+  // Missing in both providers.
+  equal(f.forecasts.forMinimumSoc(date.add({ days: 3 }), f.now), undefined);
   equal(
     f.forecasts.forMinimumSoc(date, f.now.subtract({ nanoseconds: 1 })),
     undefined,
   );
+  equal(
+    f.forecasts.forMinimumSoc(
+      date.add({ days: 1 }),
+      f.now.subtract({ nanoseconds: 1 }),
+    ),
+    undefined,
+  );
   equal(f.forecasts.forMinimumSoc(date, f.now.add({ hours: 6 })), 0);
   equal(
+    f.forecasts.forMinimumSoc(date.add({ days: 1 }), f.now.add({ hours: 6 })),
+    2000,
+  );
+  equal(
     f.forecasts.forMinimumSoc(date, f.now.add({ hours: 6, nanoseconds: 1 })),
+    undefined,
+  );
+  equal(
+    f.forecasts.forMinimumSoc(
+      date.add({ days: 1 }),
+      f.now.add({ hours: 6, nanoseconds: 1 }),
+    ),
     undefined,
   );
   equal(
     f.forecasts.display(f.now.add({ hours: 7 })).days[0]?.forecastSolarWh,
     0,
   );
+
+  // Valid Forecast.Solar 0 wins over fresh nonzero Victron.
+  f.victron = {
+    records: {
+      solar_yield_forecast: [
+        [Temporal.Instant.from("2026-10-25T12:00:00Z").epochMilliseconds, 4500],
+      ],
+    },
+  };
+  await f.forecasts.refresh();
+  equal(f.forecasts.forMinimumSoc(date, f.now), 0);
+
+  // When Forecast.Solar goes stale (>6h) and Victron refreshes, Victron is used.
+  f.now = f.now.add({ hours: 7 });
+  f.solar = new Error("offline");
+  await f.forecasts.refresh();
+  equal(f.forecasts.forMinimumSoc(date, f.now), 4500);
 });
 
 test("source failures retain independent snapshots and empty successes replace them", async () => {

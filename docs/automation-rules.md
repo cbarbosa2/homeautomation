@@ -114,11 +114,11 @@ Eligible automatic wallboxes receive power in priority order. With fresh telemet
 
 ## Overnight battery target
 
-At **22:01**, set the battery's minimum SOC using tomorrow's Forecast.Solar estimate and current SOC. At **08:00**, reset minimum SOC to **5%**.
+At **22:01**, set the battery's minimum SOC using tomorrow's solar forecast (preferring Forecast.Solar, falling back to Victron) and current SOC (falling back to **10%** if current SOC is unavailable or invalid). At **08:00**, reset minimum SOC to **5%**.
 
-Use a forecast for the required Lisbon calendar date fetched no more than **six hours** ago. A forecast of zero is valid; a missing or invalid forecast is not.
+Use a forecast for the required Lisbon calendar date fetched no more than **six hours** ago (Forecast.Solar first, then Victron if Forecast.Solar is unavailable, stale, or missing that date). A forecast of zero is valid; a missing or invalid forecast is not.
 
-If current SOC or the required forecast is unavailable or stale at the evening adjustment, retain the existing minimum SOC and retry **every five minutes until midnight**, stopping after success. Keep forecast fetching hourly. Retries retain the original forecast target date and use current SOC and remaining hours at the time of the successful retry. If none succeeds, retain the existing minimum until the normal morning reset.
+If neither provider has a fresh valid forecast at the evening adjustment, publish the seasonal floor (**30%** from October 15 through February, otherwise **10%**) as a fallback on the first failure and retry **every five minutes until 00:01** (inclusive, allowing a final retry after the 00:00 forecast refresh), stopping once a full target calculation succeeds (using Forecast.Solar or Victron). Subsequent failed retries do not republish the seasonal floor once it has been published. Keep forecast fetching hourly. Retries retain the original forecast target date and use current SOC (or 10% if unavailable) and remaining hours at the time of the successful retry. If none succeeds, the seasonal floor remains in effect until the normal morning reset.
 
 Do not catch up scheduled SOC adjustments missed while the service was stopped. Pending retries are held in memory and discarded on restart.
 
