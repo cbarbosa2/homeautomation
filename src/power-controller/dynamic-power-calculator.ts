@@ -35,6 +35,7 @@ export interface InputState {
   batterySupportWatts?: number;
   batterySupportBlockedLocations?: ReadonlySet<Location>;
   batterySupportFailedLocations?: ReadonlySet<Location>;
+  assumedChargedLocations?: ReadonlySet<Location>;
   insideVehicleSOC?: number | undefined;
   preferredWallboxLocation: Location;
   gridPower: number | undefined;

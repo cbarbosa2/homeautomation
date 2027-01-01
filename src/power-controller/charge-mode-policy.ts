@@ -53,6 +53,8 @@ export function chargeModePolicy(state: InputState, location: L): ModePolicy {
   if (mode === Mode.Manual) return result("manual", "manual");
   if (!canCharge(state.wallboxVictronStatus.get(location)))
     return result("stopped", "device");
+  if (state.assumedChargedLocations?.has(location))
+    return result("stopped", "assumed-charged");
   if (
     location === L.Inside &&
     mode !== Mode.Max &&

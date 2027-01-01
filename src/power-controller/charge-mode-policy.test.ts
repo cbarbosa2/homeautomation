@@ -190,3 +190,21 @@ test("a waiting wallbox cannot use another wallbox's battery allowance", () => {
     watts: 2400,
   });
 });
+
+test("assumed-charged wallbox stops in all automatic modes while Manual stays exempt", () => {
+  for (const mode of [M.Sun, M.Reserve, M.Battery, M.Night, M.Max]) {
+    const s = state(mode, "23:00");
+    s.batterySOC = 98;
+    s.assumedChargedLocations = new Set([L.Inside]);
+    deepStrictEqual(chargeModePolicy(s, L.Inside), {
+      supply: "stopped",
+      reason: "assumed-charged",
+    });
+  }
+  const manual = state(M.Manual);
+  manual.assumedChargedLocations = new Set([L.Inside]);
+  deepStrictEqual(chargeModePolicy(manual, L.Inside), {
+    supply: "manual",
+    reason: "manual",
+  });
+});

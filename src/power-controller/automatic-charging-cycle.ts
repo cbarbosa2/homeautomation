@@ -10,6 +10,7 @@ import {
 import { runCommands } from "./power-controller.ts";
 import { Temporal } from "../temporal.ts";
 
+import { AssumedChargedTracker } from "./assumed-charged-tracker.ts";
 import { BatterySupportController } from "./battery-support-controller.ts";
 
 const VEHICLE_SOC_MAX_AGE = Temporal.Duration.from({ minutes: 90 });
@@ -36,11 +37,13 @@ interface Dependencies {
 export class AutomaticChargingCycle {
   private readonly builder: CommandBuilder;
   private readonly support: BatterySupportController;
+  private readonly assumedCharged: AssumedChargedTracker;
   private running = false;
 
   constructor(private readonly dependencies: Dependencies) {
     this.builder = new CommandBuilder(dependencies.clock);
     this.support = new BatterySupportController(dependencies.clock);
+    this.assumedCharged = new AssumedChargedTracker(dependencies.clock);
   }
 
   getBatteryDischargeStatus() {
@@ -75,12 +78,17 @@ export class AutomaticChargingCycle {
         timeOfDay: lisbonTime(now).toPlainTime(),
         remainingNight: timeUntilMorning(now),
       };
+      this.assumedCharged.evaluate(state);
+      const stateWithAssumedCharged = {
+        ...state,
+        assumedChargedLocations: this.assumedCharged.locations(),
+      };
       const batterySupportWatts = this.support.allowanceFor(
-        state,
+        stateWithAssumedCharged,
         this.builder,
       );
       const targets = calculatePowerTargets({
-        ...state,
+        ...stateWithAssumedCharged,
         batterySupportWatts,
         batterySupportBlockedLocations: this.support.retryBlockedLocations(),
         batterySupportFailedLocations: this.support.failedLocations(),
@@ -93,6 +101,7 @@ export class AutomaticChargingCycle {
         targets,
       );
       this.support.recordCommands(this.builder, targets);
+      this.assumedCharged.recordCommands(state, targets, commands);
       await runCommands(commands, publisher, enabled, (location) =>
         modes().get(location) === state.wallboxChargeMode.get(location)
           ? modes().get(location)

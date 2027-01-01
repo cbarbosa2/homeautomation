@@ -486,6 +486,13 @@ function batteryInstallation(
   const samples: { inside: number; outside: number; grid: number }[] = [];
   h.onPublish(async ({ path, value }) => {
     h.values.set(path, Number(value));
+    if (
+      path === inside("StartStop") &&
+      Number(value) === 1 &&
+      (h.values.get(inside("Ac/Power")) ?? 0) === 0
+    ) {
+      h.values.set(inside("Ac/Power"), 2300);
+    }
   });
   const sample = () => {
     let load = household;
@@ -693,6 +700,7 @@ test("startup response time excludes smoothing and repeated starts do not renew 
   assert(has(await h.tick(), inside("StartStop"), 1));
   h.values.set(P.gridPower, 2500);
   h.values.set(P.batteryPower, 0);
+  h.values.set(inside("Ac/Power"), 2300);
   // Device has not yet acknowledged the start: repeated commands cannot renew
   // either startup intent or the no-discharge watchdog, first observed next tick.
   for (let i = 0; i < 31; i++) {
@@ -1119,6 +1127,13 @@ test("failed stop publication retains the original retry deadline", async () => 
   const stopped = h.writes.length;
   h.onPublish(async ({ path, value }) => {
     h.values.set(path, Number(value));
+    if (
+      path === inside("StartStop") &&
+      Number(value) === 1 &&
+      (h.values.get(inside("Ac/Power")) ?? 0) === 0
+    ) {
+      h.values.set(inside("Ac/Power"), 2300);
+    }
   });
   h.capacity(4000);
   await h.run(899);
@@ -1134,6 +1149,13 @@ test("a small initial EV load does not end the startup response window before th
   h.modes.set(L.Outside, Mode.Manual);
   h.onPublish(async ({ path, value }) => {
     h.values.set(path, Number(value));
+    if (
+      path === inside("StartStop") &&
+      Number(value) === 1 &&
+      (h.values.get(inside("Ac/Power")) ?? 0) === 0
+    ) {
+      h.values.set(inside("Ac/Power"), 2300);
+    }
   });
   assert(has(await h.tick(), inside("StartStop"), 1));
   h.advance();
@@ -1216,6 +1238,13 @@ function dischargeWatchdogInstallation() {
   h.refresh();
   h.onPublish(async ({ path, value }) => {
     h.values.set(path, Number(value));
+    if (
+      path === inside("StartStop") &&
+      Number(value) === 1 &&
+      (h.values.get(inside("Ac/Power")) ?? 0) === 0
+    ) {
+      h.values.set(inside("Ac/Power"), 2300);
+    }
   });
   return {
     ...h,
@@ -1310,3 +1339,88 @@ for (const mode of [Mode.Max, Mode.Night]) {
     assert(!has(writes, inside("StartStop"), 1));
   });
 }
+
+test("wallbox drawing 0 W for 30s after start is flagged as assumed charged, freeing power until status change or 1h", async () => {
+  const h = installation();
+  h.modes.set(L.Inside, Mode.Max);
+  h.modes.set(L.Outside, Mode.Max);
+  h.prefer(L.Inside);
+  h.values.set(inside("Status"), S.WaitingForStart);
+  h.values.set(outside("Status"), S.WaitingForStart);
+  h.values.set(inside("Ac/Power"), 0);
+  h.values.set(outside("Ac/Power"), 0);
+  h.refresh();
+
+  // First tick issues StartStop: 1 on preferred Inside wallbox.
+  const firstWrites = await h.tick();
+  assert(has(firstWrites, inside("StartStop"), 1));
+  assert(!has(firstWrites, outside("StartStop"), 1));
+
+  // For 29 seconds at 0 W, Inside keeps trying and is not yet flagged.
+  for (let i = 0; i < 29; i++) {
+    h.advance();
+    h.refresh();
+    const writes = await h.tick();
+    assert(has(writes, inside("StartStop"), 1));
+    assert(!has(writes, outside("StartStop"), 1));
+  }
+
+  // At 30 seconds with 0 W, Inside is flagged assumed-charged and stopped.
+  h.advance();
+  h.refresh();
+  const stopWrites = await h.tick();
+  assert(has(stopWrites, inside("StartStop"), 0));
+  assert(!has(stopWrites, inside("StartStop"), 1));
+
+  // Confirm stop on Inside; Outside settles and claims power while Inside stays stopped.
+  h.values.set(inside("StartStop"), 0);
+  h.values.set(inside("SetCurrent"), 0);
+  h.refresh();
+  const handoffWrites = await h.settle();
+  assert(has(handoffWrites, outside("StartStop"), 1));
+  assert(!has(handoffWrites, inside("StartStop"), 1));
+
+  // Mode change alone does not clear the flag.
+  h.modes.set(L.Inside, Mode.Sun);
+  h.modes.set(L.Outside, Mode.Manual);
+  h.values.set(P.pvInverterPower, 3000);
+  h.values.set(P.gridPower, -3000);
+  h.advance();
+  h.refresh();
+  assert(!has(await h.tick(), inside("StartStop"), 1));
+
+  // After 1 hour without status change, flag clears and Inside retries starting.
+  h.advance(Temporal.Duration.from({ hours: 1 }));
+  h.refresh();
+  let restarted = false;
+  for (let i = 0; i < 16; i++) {
+    h.advance();
+    h.refresh();
+    if (has(await h.tick(), inside("StartStop"), 1)) {
+      restarted = true;
+      break;
+    }
+  }
+  assert(restarted);
+
+  // Trigger the flag a second time, then clear it via wallbox status change.
+  for (let i = 0; i < 29; i++) {
+    h.advance();
+    h.refresh();
+    await h.tick();
+  }
+  h.advance();
+  h.refresh();
+  assert(has(await h.tick(), inside("StartStop"), 0));
+  h.values.set(inside("StartStop"), 0);
+
+  // Unplug and replug changes status and clears the flag immediately.
+  h.values.set(inside("Status"), S.Disconnected);
+  h.advance();
+  h.refresh();
+  await h.tick();
+  h.values.set(inside("Status"), S.WaitingForStart);
+  h.advance();
+  h.refresh();
+  assert(has(await h.settle(), inside("StartStop"), 1));
+});

@@ -37,6 +37,17 @@ SOC reading of at least 90% and no more than 90 minutes old stops it, including
 during the above-95% exception. Missing or older BMW readings do not interrupt
 charging. Max and Manual are exempt. BMW telemetry may lag, so 90% is approximate.
 
+When the automation tries to start charging a wallbox and measured wallbox power
+does not rise above **0 W** during the first **30 seconds**, an internal
+per-wallbox assumed-charged flag stops automatic charging on that wallbox (in
+all automatic modes; Manual remains exempt) and frees power for the other
+wallbox without creating a battery-support retry delay. Missing or stale power
+readings cannot trigger this flag. The flag resets when the wallbox's Victron
+status changes (after any self-induced `StartCharging` / `StopCharging`
+transition settles back to an idle status) or after **1 hour**, whichever comes
+first. The flag is held in memory, survives stale status telemetry and mode
+changes, and is discarded on service restart.
+
 For example, at 23:00 Reserve's ordinary battery-support condition requires SOC
 above minimum SOC + 18 percentage points.
 
