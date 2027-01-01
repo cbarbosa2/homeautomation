@@ -2,9 +2,9 @@ import { VICTRON_PORTAL_ID } from "../constants.ts";
 import { type Clock, lisbonTime, timeUntilMorning } from "../lisbon-clock.ts";
 import type { MqttClient } from "../mqtt-client.ts";
 import { Temporal } from "../temporal.ts";
-import { finite } from "../utils/index.ts";
+import { finite, kwhToSoc } from "../utils/index.ts";
 
-export function seasonalFloor(instant: Temporal.Instant): number {
+export function seasonalFloorSoc(instant: Temporal.Instant): number {
   const today = lisbonTime(instant);
   return today.month < 3 ||
     today.month > 10 ||
@@ -18,16 +18,21 @@ export function calculateEveningSOC(
   forecastKwh: number,
   instant: Temporal.Instant,
 ): number {
-  const floor = seasonalFloor(instant);
-  const energy = forecastKwh * 0.95;
-  const lower = floor - (100 * (energy - 15)) / 40;
-  const upper = 85 - (100 * (energy - 2)) / 40;
+  const minTargetSoc = seasonalFloorSoc(instant);
+  const energyForecast = forecastKwh * 0.95;
+  const maxExpectedConsumption = 20;
+  const minExpectedConsumption = 2;
+  const maxTargetSoc = 90;
+  const lower =
+    minTargetSoc - kwhToSoc(energyForecast - maxExpectedConsumption);
+  const upper =
+    maxTargetSoc - kwhToSoc(energyForecast - minExpectedConsumption);
   return Math.max(
-    floor,
+    minTargetSoc,
     Math.min(
       Math.max(soc - 2 * timeUntilMorning(instant).total("hours"), lower),
       upper,
-      85,
+      maxTargetSoc,
     ),
   );
 }
@@ -79,7 +84,7 @@ export class SetSocLimitTask {
     if (!finite(wattHours) || wattHours < 0) {
       if (fallback) {
         await this.mqttClient.publishJson(this.topic, {
-          value: seasonalFloor(now),
+          value: seasonalFloorSoc(now),
         });
       }
       return false;

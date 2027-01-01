@@ -8,6 +8,12 @@ export function ampsToPower(amps: number) {
 
 export const SYSTEM_VOLTAGE = 240;
 
+export const BATTERY_CAPACITY_KWH = 40;
+
+export function kwhToSoc(kwh: number): number {
+  return (100 * kwh) / BATTERY_CAPACITY_KWH;
+}
+
 export function finite(value: unknown): value is number {
   return typeof value === "number" && Number.isFinite(value);
 }

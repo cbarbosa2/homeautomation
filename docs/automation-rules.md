@@ -122,14 +122,14 @@ If neither provider has a fresh valid forecast at the evening adjustment, publis
 
 Do not catch up scheduled SOC adjustments missed while the service was stopped. Pending retries are held in memory and discarded on restart.
 
-The evening calculation uses a **40 kWh** battery, **95%** charging efficiency, and **2–15 kWh** expected daytime consumption. The seasonal floor is **30% from October 15 through February**, otherwise **10%**; the ceiling is **85%**.
+The evening calculation uses a **40 kWh** battery, **95%** charging efficiency, and **2–20 kWh** expected daytime consumption. The seasonal floor is **30% from October 15 through February**, otherwise **10%**; the ceiling is **90%**.
 
 With `E` = tomorrow's forecast in kWh × 0.95, `F` = seasonal floor, `S` = current SOC, and `H` = rounded-up hours until 08:00:
 
 ```text
-lower = F − 100 × (E − 15) / 40
-upper = 85 − 100 × (E − 2) / 40
-target = max(F, min(max(S − 2 × H, lower), upper, 85))
+lower = F − 100 × (E − 20) / 40
+upper = 90 − 100 × (E − 2) / 40
+target = max(F, min(max(S − 2 × H, lower), upper, 90))
 ```
 
 This reserves energy for the next day while allowing overnight consumption and leaving room for solar charging. See [the target calculation](../src/tasks/set-soc-limit-task.ts).

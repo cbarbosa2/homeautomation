@@ -29,10 +29,10 @@ test("SOC examples enforce seasonal floors, efficiency, consumption and ceiling"
     ["2026-10-15T21:01:00Z", 0, 100, 30],
     ["2026-02-28T22:01:00Z", 0, 100, 30],
     ["2026-03-01T22:01:00Z", 0, 100, 10],
-    ["2026-01-01T22:01:00Z", 0, 0, 67.5],
+    ["2026-01-01T22:01:00Z", 0, 0, 80],
     ["2026-07-01T21:01:00Z", 100, 0, 80],
-    ["2026-07-01T21:01:00Z", 100, 20, 42.5],
-    ["2026-07-01T06:59:00Z", 100, 0, 85],
+    ["2026-07-01T21:01:00Z", 100, 20, 47.5],
+    ["2026-07-01T06:59:00Z", 100, 0, 90],
   ] as const) {
     assertEquals(
       calculateEveningSOC(soc, kwh, Temporal.Instant.from(time)),
@@ -114,7 +114,7 @@ test("real forecast evidence rejects wrong dates, future/stale data and accepts 
   await forecasts.refresh();
   now = now.add({ minutes: 5 });
   await retryTask.tick();
-  assertEquals(values, [10, 47.5]);
+  assertEquals(values, [10, 60]);
 });
 
 test("missing forecast retries every five minutes with current SOC and fixed forecast date", async () => {
@@ -141,7 +141,7 @@ test("missing forecast retries every five minutes with current SOC and fixed for
   await task.tick();
   assertEquals(values, [30]);
   soc = 90;
-  forecast = 0;
+  forecast = 5000;
   now = now.add({ minutes: 4 });
   await task.tick();
   assertEquals(values, [30]);
@@ -235,10 +235,10 @@ test("winter schedule awaits publication failure and retries the evening job", a
   fail = false;
   now = now.add({ minutes: 5 });
   await task.tick();
-  assertEquals(values, [67.5]);
+  assertEquals(values, [80]);
   now = Temporal.Instant.from("2026-01-02T08:00:00Z");
   await task.tick();
-  assertEquals(values, [67.5, 5]);
+  assertEquals(values, [80, 5]);
 });
 
 test("SOC schedule ignores repeated minutes and a backward clock", async () => {
