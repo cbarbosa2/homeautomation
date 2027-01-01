@@ -98,6 +98,17 @@ export const METRICS = {
       title: "BMW i3 SOC Timestamp",
       description: "BMW timestamp for the selected SOC reading, Unix seconds",
     },
+    TESLA_SOC: {
+      name: "tesla_soc",
+      title: "Tesla SOC",
+      description:
+        "Tesla state of charge from the most recent Fleet API reading, percent",
+    },
+    TESLA_SOC_TIMESTAMP: {
+      name: "tesla_soc_timestamp_seconds",
+      title: "Tesla SOC Timestamp",
+      description: "Tesla timestamp for the selected SOC reading, Unix seconds",
+    },
     ESS_GRID_POWER: {
       name: "ess_grid_power",
       title: "Grid Power",

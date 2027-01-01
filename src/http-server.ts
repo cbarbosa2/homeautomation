@@ -12,6 +12,10 @@ import { globals, WallboxChargeMode, WallboxLocation } from "./globals.ts";
 import type { PrometheusMetrics } from "./prometheus/prometheus.ts";
 import { setChargeMode } from "./charge-mode/charge-mode-switcher.ts";
 import { getVehicleSoc } from "./bmw-cardata/bmw-cardata.ts";
+import {
+  getTeslaSoc,
+  TESLA_PUBLIC_KEY_FILE,
+} from "./tesla-fleet/tesla-fleet.ts";
 import { CONTROL_PATHS, wallboxPath } from "./device-topics.ts";
 import { lisbonTime, systemClock } from "./lisbon-clock.ts";
 
@@ -72,6 +76,13 @@ export class HttpServer {
         }
       }
 
+      if (
+        (request.method === "GET" || request.method === "HEAD") &&
+        url.pathname === "/.well-known/appspecific/com.tesla.3p.public-key.pem"
+      ) {
+        return await this.handleTeslaPublicKey(request.method);
+      }
+
       // Metrics endpoint
       if (url.pathname === "/metrics") {
         return await this.handleMetrics();
@@ -119,6 +130,23 @@ export class HttpServer {
               }
             : null,
         );
+      }
+
+      if (url.pathname === "/api/tesla-soc" && request.method === "GET") {
+        const value = getTeslaSoc();
+        return Response.json(
+          value
+            ? {
+                percent: value.percent,
+                observedAt: value.observedAt.toString(),
+              }
+            : null,
+          { headers: { "Cache-Control": "no-store" } },
+        );
+      }
+
+      if (url.pathname === "/api/tesla/callback" && request.method === "GET") {
+        return this.handleTeslaCallback(url);
       }
 
       if (url.pathname === "/api/trigger" && request.method === "POST") {
@@ -212,6 +240,57 @@ export class HttpServer {
 
   private handleHealth(): Response {
     return new Response("OK", { status: 200 });
+  }
+
+  private async handleTeslaPublicKey(method: string): Promise<Response> {
+    const { TESLA_PUBLIC_KEY_PATH } = process.env;
+    const keyPath =
+      TESLA_PUBLIC_KEY_PATH?.trim() || `./${TESLA_PUBLIC_KEY_FILE}`;
+    try {
+      const pem = await readFile(keyPath, "utf8");
+      return new Response(method === "HEAD" ? null : pem, {
+        headers: {
+          "Content-Type": "application/x-pem-file",
+          "Cache-Control": "public, max-age=3600",
+        },
+      });
+    } catch {
+      return new Response("Public key not configured", { status: 404 });
+    }
+  }
+
+  private handleTeslaCallback(url: URL): Response {
+    const escapeHtml = (value: string) =>
+      value
+        .replaceAll("&", "&amp;")
+        .replaceAll("<", "&lt;")
+        .replaceAll(">", "&gt;")
+        .replaceAll('"', "&quot;")
+        .replaceAll("'", "&#39;");
+
+    const error = url.searchParams.get("error");
+    const errorDescription = url.searchParams.get("error_description");
+    const code = url.searchParams.get("code");
+
+    let body: string;
+    if (error) {
+      body = `<h1>Tesla Authorization Failed</h1><p>${escapeHtml(error)}</p>${
+        errorDescription ? `<p>${escapeHtml(errorDescription)}</p>` : ""
+      }`;
+    } else if (code) {
+      body = `<h1>Tesla Authorization Complete</h1><p>Copy this page's full URL from your browser address bar and paste it into <code>npm run tesla:setup</code>.</p><p>Authorization code:</p><pre>${escapeHtml(code)}</pre>`;
+    } else {
+      body = `<h1>Tesla Callback</h1><p>Missing authorization code.</p>`;
+    }
+
+    const html = `<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8"><title>Tesla OAuth Callback</title></head><body style="font-family:system-ui,sans-serif;max-width:640px;margin:40px auto;padding:0 16px;">${body}</body></html>`;
+
+    return new Response(html, {
+      headers: {
+        "Content-Type": "text/html; charset=utf-8",
+        "Cache-Control": "no-store",
+      },
+    });
   }
 
   private async handleTaskDashboard(): Promise<Response> {

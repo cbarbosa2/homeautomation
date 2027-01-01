@@ -1,4 +1,8 @@
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { SolarForecasts } from "./solar-forecasts/solar-forecasts.ts";
+import { setTeslaSoc } from "./tesla-fleet/tesla-fleet.ts";
 import { test } from "node:test";
 import { deepStrictEqual, equal, match, rejects } from "node:assert/strict";
 import { connect } from "node:net";
@@ -413,6 +417,89 @@ test("wallbox status API returns independent fresh statuses without power", asyn
     }
   } finally {
     controlTelemetry.invalidate();
+    await server.stop();
+    metrics.getRegister().clear();
+  }
+});
+
+test("Tesla endpoints serve public key, OAuth callback, and cached SOC", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "tesla-http-test-"));
+  const keyFile = join(dir, "public-key.pem");
+  const keyVar = "TESLA_PUBLIC_KEY_PATH";
+  const previousKeyPath = process.env[keyVar];
+  const metrics = new PrometheusMetrics();
+  const server = new HttpServer(
+    metrics,
+    unknownDischargeStatus,
+    undefined,
+    controlTelemetry,
+  );
+  const port = await server.start(0);
+  const base = `http://127.0.0.1:${port}`;
+
+  try {
+    // Public key returns 404 when not yet created.
+    process.env[keyVar] = keyFile;
+    equal(
+      (
+        await fetch(
+          `${base}/.well-known/appspecific/com.tesla.3p.public-key.pem`,
+        )
+      ).status,
+      404,
+    );
+
+    const samplePem =
+      "-----BEGIN PUBLIC KEY-----\nMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEtest\n-----END PUBLIC KEY-----\n";
+    await writeFile(keyFile, samplePem, "utf8");
+
+    const keyGet = await fetch(
+      `${base}/.well-known/appspecific/com.tesla.3p.public-key.pem`,
+    );
+    equal(keyGet.status, 200);
+    equal(keyGet.headers.get("content-type"), "application/x-pem-file");
+    equal(await keyGet.text(), samplePem);
+
+    const keyHead = await fetch(
+      `${base}/.well-known/appspecific/com.tesla.3p.public-key.pem`,
+      { method: "HEAD" },
+    );
+    equal(keyHead.status, 200);
+    equal(await keyHead.text(), "");
+
+    // OAuth callback renders escaped code with no-store.
+    const callback = await fetch(
+      `${base}/api/tesla/callback?code=abc%3Cscript%3E&state=xyz`,
+    );
+    equal(callback.status, 200);
+    equal(callback.headers.get("cache-control"), "no-store");
+    const callbackHtml = await callback.text();
+    match(callbackHtml, /abc&lt;script&gt;/);
+
+    // Tesla SOC endpoint returns null before a reading and JSON once populated.
+    setTeslaSoc(undefined);
+    const emptySoc = await fetch(`${base}/api/tesla-soc`);
+    equal(emptySoc.status, 200);
+    equal(emptySoc.headers.get("cache-control"), "no-store");
+    deepStrictEqual(await emptySoc.json(), null);
+
+    setTeslaSoc({
+      percent: 82,
+      observedAt: Temporal.Instant.from("2026-11-10T15:30:00Z"),
+    });
+    const populatedSoc = await fetch(`${base}/api/tesla-soc`);
+    deepStrictEqual(await populatedSoc.json(), {
+      percent: 82,
+      observedAt: "2026-11-10T15:30:00Z",
+    });
+  } finally {
+    setTeslaSoc(undefined);
+    if (previousKeyPath === undefined) {
+      delete process.env[keyVar];
+    } else {
+      process.env[keyVar] = previousKeyPath;
+    }
+    await rm(dir, { recursive: true, force: true });
     await server.stop();
     metrics.getRegister().clear();
   }

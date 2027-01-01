@@ -21,6 +21,10 @@ The service and BMW setup use Node's native environment loader to read `.env` fr
 | `JSONBIN_MASTER_KEY` | JSONBin master key; preferred for writes to disable versioning on public bins. Reads prefer the access key. |
 | `BMW_CARDATA_CLIENT_ID` | Owner API client ID from the BMW CarData portal. Optional until BMW setup is complete. |
 | `BMW_CARDATA_VIN`, `BMW_CARDATA_CONTAINER_ID` | Filled by `npm run bmw:setup` after owner authorization; enable startup and half-hourly vehicle SOC reads. |
+| `TESLA_CLIENT_ID`, `TESLA_CLIENT_SECRET` | Tesla Fleet API application credentials from `developer.tesla.com`. |
+| `TESLA_VIN` | Filled by `npm run tesla:setup` after owner authorization; enables startup and half-hourly Tesla SOC reads. |
+| `TESLA_DOMAIN` | Public domain serving `/.well-known/appspecific/com.tesla.3p.public-key.pem` and `/api/tesla/callback` (defaults to `solar.carlosb.com`). |
+| `TESLA_FLEET_API_BASE` | Regional Tesla Fleet API base URL (defaults to EU `https://fleet-api.prd.eu.vn.cloud.tesla.com`). |
 
 `HTTP_TIMEOUT` remains in the configuration but is not used by current request code. Logging settings are listed in `.env.example`.
 
@@ -33,6 +37,21 @@ Set `BMW_CARDATA_CLIENT_ID` in the ignored `.env` file and subscribe that client
 Restart the service after setup. It reads the three SOC fields on startup and every half hour at minutes 05 and 35, selecting the valid value with the most recent BMW timestamp. It exposes the SOC at `/api/bmw-soc`, in the dashboard, and as `bmw_i3_soc` with `bmw_i3_soc_timestamp_seconds`. The timestamp is essential because vehicle updates can lag behind API polling. An SOC reading no more than 90 minutes old stops the inside wallbox at 90% in Sun, Reserve, Battery and Night modes. Missing or older readings allow charging under the usual mode rules. Max and Manual are unaffected. If the refresh token expires after prolonged downtime, rerun setup to authorize again. See the [BMW CarData integration guide](https://bmw-cardata.bmwgroup.com/customer/public/api-documentation).
 
 Run setup on each host where the service will read BMW data. The deployment scripts do not transfer `.env` or `.bmw-cardata-tokens.json`; on `bee.local`, set the client ID in `/home/carlos/homeautomation/.env` and run `npm run bmw:setup` from `/home/carlos/homeautomation`. The setup script is not part of normal service startup.
+
+## Tesla Fleet API setup
+
+1. Create an application at [developer.tesla.com](https://developer.tesla.com):
+   - **Allowed Origin URL:** `https://solar.carlosb.com`
+   - **Allowed Redirect URI:** `https://solar.carlosb.com/api/tesla/callback`
+   - **Allowed Returned URL** (if requested): `https://solar.carlosb.com`
+   - **Scopes:** Select only **Vehicle Information** (`vehicle_device_data`).
+   - **Billing:** Configure a pre-tax monthly billing limit (for example `$0` or `$5`) to stay within Tesla's $10/month free credit.
+2. Deploy the service so `https://solar.carlosb.com` is serving `/.well-known/appspecific/com.tesla.3p.public-key.pem` and `/api/tesla/callback`.
+3. Set `TESLA_CLIENT_ID` and `TESLA_CLIENT_SECRET` in `/home/carlos/homeautomation/.env` (with mode `0600`) and run `npm run tesla:setup` from `/home/carlos/homeautomation`.
+4. The setup script generates a `prime256v1` EC key pair (`.tesla-private-key.pem` mode `0600`, `.tesla-public-key.pem` mode `0644`), verifies the public key is reachable at `https://solar.carlosb.com/.well-known/appspecific/com.tesla.3p.public-key.pem`, registers the partner domain with Tesla's EU Fleet API, guides you through browser OAuth authorization, stores rotating tokens in `.tesla-fleet-tokens.json` (`0600`), and saves `TESLA_VIN` in `.env`.
+5. Restart the service (`sudo systemctl restart homeautomation`).
+
+The service polls Tesla on startup and every half hour at minutes 05 and 35. It checks `/api/1/vehicles/{vin}` first and only fetches `charge_state` when `state === "online"`, so it never wakes a sleeping vehicle and retains the last observed SOC while asleep. It exposes the reading at `/api/tesla-soc`, on the Outside wallbox row in the dashboard, and as `tesla_soc` with `tesla_soc_timestamp_seconds`. Keep `.env`, `.tesla-private-key.pem`, and `.tesla-fleet-tokens.json` private with mode `0600`.
 
 ## Monitoring
 

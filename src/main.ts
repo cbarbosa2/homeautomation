@@ -23,6 +23,7 @@ import { DYNAMIC_POWER_INTERVAL } from "./power-controller/power-constants.ts";
 import { setupWallSwitchHandler } from "./charge-mode/wall-switch-handler.ts";
 import { restorePersistedChargeSettings } from "./charge-mode/charge-mode-switcher.ts";
 import { getVehicleSoc, loadVehicleSoc } from "./bmw-cardata/bmw-cardata.ts";
+import { loadTeslaSoc } from "./tesla-fleet/tesla-fleet.ts";
 import { METRICS } from "./prometheus/metrics.ts";
 
 const AWAKE_MQTT_INTERVAL = Temporal.Duration.from({ seconds: 30 });
@@ -135,6 +136,33 @@ class HomeAutomationApp {
         }
       });
       void scheduler.triggerTask("Load BMW i3 SOC");
+    }
+
+    const { TESLA_CLIENT_ID, TESLA_VIN, TESLA_FLEET_API_BASE } = process.env;
+    const teslaClientId = TESLA_CLIENT_ID?.trim();
+    const teslaVin = TESLA_VIN?.trim();
+    const teslaApiBase = TESLA_FLEET_API_BASE?.trim();
+    if (teslaClientId && teslaVin) {
+      let loadingTeslaSoc = false;
+      scheduler.cron("Load Tesla SOC", "5,35 * * * *", async () => {
+        if (loadingTeslaSoc) return;
+        loadingTeslaSoc = true;
+        try {
+          const value = await loadTeslaSoc(teslaClientId, teslaVin, {
+            ...(teslaApiBase ? { apiBase: teslaApiBase } : {}),
+          });
+          if (value) {
+            this.metrics.setGauge(METRICS.GAUGES.TESLA_SOC, value.percent);
+            this.metrics.setGauge(
+              METRICS.GAUGES.TESLA_SOC_TIMESTAMP,
+              value.observedAt.epochMilliseconds / 1000,
+            );
+          }
+        } finally {
+          loadingTeslaSoc = false;
+        }
+      });
+      void scheduler.triggerTask("Load Tesla SOC");
     }
 
     scheduler.interval("Awake MQTT", AWAKE_MQTT_INTERVAL, () => {

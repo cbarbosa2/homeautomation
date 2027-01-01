@@ -80,7 +80,7 @@
       .charger-name { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin: 0; font-size: 13px; font-weight: 600; }
       .priority-badge { padding: 1px 7px; border-radius: 5px; background: var(--green-light); color: var(--green); font-size: 10px; font-weight: 600; }
       .vehicle { display: flex; flex-wrap: wrap; gap: 3px 8px; font-size: 12px; color: var(--muted); margin-top: 3px; }
-      #bmw-soc { font-weight: 600; color: var(--text); }
+      #bmw-soc, #tesla-soc { font-weight: 600; color: var(--text); }
       .mode-controls { display: flex; gap: 8px; }
       select { min-width: 130px; max-width: 100%; color: var(--text); background: #fafbf8; border: 1px solid #d7ded3; border-radius: 9px; padding: 6px 28px 6px 10px; }
       .button { border: 1px solid #d7ded3; background: white; color: var(--text); border-radius: 9px; padding: 6px 12px; font-weight: 550; font-size: 12px; line-height: 1.5; white-space: nowrap; min-height: 32px; }
@@ -197,7 +197,7 @@
         </form>
         <form id="outside-form" class="charger-row">
           <span class="charger-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M7 3h10v18H7zM10 6h4M10 17l3-5h-3l3-5" /></svg></span>
-          <div><h3 class="charger-name"><label for="outside-mode">Outside</label><span id="outside-priority" class="priority-badge" title="First in line for available power when eligible" hidden>Priority</span></h3><p id="outside-status" class="subtitle" role="status">Loading status…</p></div>
+          <div><h3 class="charger-name"><label for="outside-mode">Outside</label><span id="outside-priority" class="priority-badge" title="First in line for available power when eligible" hidden>Priority</span></h3><p class="vehicle"><span>Tesla</span><span id="tesla-soc">Loading SOC…</span></p><p id="tesla-observed" class="subtitle"></p><p id="outside-status" class="subtitle" role="status">Loading status…</p></div>
           <div class="mode-controls"><select id="outside-mode" name="mode" disabled><option value="1">Manual</option><option value="2">Sun</option><option value="3">Reserve</option><option value="4">Battery</option><option value="5">Night</option><option value="6">Max</option></select><button class="button button-primary" type="submit" aria-label="Set outside mode and priority" disabled>Set</button></div>
           <p id="outside-feedback" class="feedback" role="status"></p>
         </form>
@@ -353,6 +353,22 @@
           byId("bmw-observed").textContent = "Could not refresh BMW data.";
         } finally {
           setTimeout(loadBmwSoc, 60000);
+        }
+      }
+
+      async function loadTeslaSoc() {
+        try {
+          const value = await requestJson("/api/tesla-soc");
+          byId("tesla-soc").textContent = isPercent(value?.percent) ? `${percentFormat.format(value.percent)}% SOC` : "SOC unavailable";
+          // Date converts the external ISO timestamp only at this display boundary.
+          byId("tesla-observed").textContent = value?.observedAt
+            ? `Tesla reading · ${lisbonFormat.format(new Date(value.observedAt))}`
+            : "";
+        } catch (_) {
+          byId("tesla-soc").textContent = "SOC unavailable";
+          byId("tesla-observed").textContent = "Could not refresh Tesla data.";
+        } finally {
+          setTimeout(loadTeslaSoc, 60000);
         }
       }
 
@@ -584,6 +600,7 @@
       loadChargeModes();
       loadWallboxStatus();
       loadBmwSoc();
+      loadTeslaSoc();
       loadTasks();
     </script>
   </body>

@@ -1,6 +1,10 @@
 .env
 .bmw-cardata-tokens.json
 .bmw-cardata-tokens.json.tmp
+.tesla-fleet-tokens.json
+.tesla-fleet-tokens.json.tmp
+.tesla-private-key.pem
+.tesla-public-key.pem
 logs/
 build-timestamp.txt
 docs-temp/
