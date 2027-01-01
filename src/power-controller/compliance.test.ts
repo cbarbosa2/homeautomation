@@ -40,7 +40,7 @@ test("one grid budget gives Inside 20 A while battery ignores unmeasured wallbox
   const result = calculatePowerTargets(state());
   assertEquals(result.insideWallboxAmps, 20);
   assertEquals(result.outsideWallboxAmps, 0);
-  assertEquals(result.batteryChargePower, 6240);
+  assertEquals(result.batteryChargePower, 6720);
 });
 
 import { CommandBuilder } from "./command-builder.ts";

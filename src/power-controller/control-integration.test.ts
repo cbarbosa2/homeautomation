@@ -310,20 +310,20 @@ test("cycle publishes reductions before increases", async () => {
   assert(has(writes.slice(1), inside("StartStop"), 1));
 });
 
-test("battery charges at 26 A when car does not start, and throttles once car draws power", async () => {
+test("battery charges at 28 A when car does not start, and throttles once car draws power", async () => {
   const h = installation();
   h.values.set(P.batteryMaxChargePower, 0);
   h.refresh();
   const firstWrites = await h.tick();
   assert(has(firstWrites, inside("StartStop"), 1));
-  assert(has(firstWrites, P.batteryMaxChargePower, 6240));
+  assert(has(firstWrites, P.batteryMaxChargePower, 6720));
 
-  // Battery ramps to 6240 W while car still draws 0 W, then car starts drawing 4800 W.
-  h.values.set(P.batteryMaxChargePower, 6240);
-  h.values.set(P.batteryPower, 6240);
+  // Battery ramps to 6720 W while car still draws 0 W, then car starts drawing 4800 W.
+  h.values.set(P.batteryMaxChargePower, 6720);
+  h.values.set(P.batteryPower, 6720);
   h.values.set(inside("Status"), S.Charging);
   h.values.set(inside("Power"), 4800);
-  h.values.set(P.gridPower, 6240 + 4800);
+  h.values.set(P.gridPower, 6720 + 4800);
   h.advance();
   h.refresh();
   const secondWrites = await h.tick();

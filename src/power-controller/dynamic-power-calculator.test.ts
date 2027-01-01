@@ -177,7 +177,7 @@ test("batteryChargePower disregards allocated wallbox power when car is not draw
   const result = calculatePowerTargets(state);
   assertEquals(result.insideWallboxAmps, 20);
   assertEquals(result.batteryChargePower, MAX_BATTERY_CHARGE_POWER);
-  assertEquals(result.batteryChargePower, 26 * 240);
+  assertEquals(result.batteryChargePower, 28 * 240);
 });
 
 test("batteryChargePower throttles once car draws power while battery is charging", () => {
