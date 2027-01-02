@@ -73,6 +73,8 @@
       .minimum-marker { position: absolute; top: -5px; bottom: -5px; width: 0; border-left: 2px solid #263e2c; transform: translateX(-1px); }
       .scale { display: flex; justify-content: space-between; margin-top: 6px; color: #61715f; font-size: 11px; }
       .battery-cells { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); grid-column: 1 / -1; gap: 12px; margin-top: 12px; padding-top: 10px; border-top: 1px solid #d4dfcf; }
+      .battery-full-charge { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px 16px; grid-column: 1 / -1; margin-top: 12px; padding-top: 10px; border-top: 1px solid #d4dfcf; }
+      .battery-full-charge .subtitle { font-size: 12px; }
       .cell-voltage { margin-top: 4px; font-size: 18px; font-variant-numeric: tabular-nums; }
       .cell-pack { margin-top: 3px; font-size: 11px; color: var(--muted); overflow-wrap: anywhere; }
       .charger-row { display: grid; grid-template-columns: 30px minmax(0, 1fr) auto; gap: 12px; align-items: center; padding: 12px 20px; border-top: 1px solid var(--line); }
@@ -189,6 +191,14 @@
           <div><p class="label">Min cell voltage · last 12 hours</p><p id="battery-min-cell-voltage" class="cell-voltage">Loading…</p><p id="battery-min-voltage-pack" class="cell-pack">Loading pack…</p><p id="battery-min-voltage-at" class="cell-pack">Loading timestamp…</p></div>
           <div><p class="label">Max cell voltage · last 12 hours</p><p id="battery-max-cell-voltage" class="cell-voltage">Loading…</p><p id="battery-max-voltage-pack" class="cell-pack">Loading pack…</p><p id="battery-max-voltage-at" class="cell-pack">Loading timestamp…</p></div>
         </div>
+        <div class="battery-full-charge">
+          <div>
+            <p class="label">Evening 100% SOC target</p>
+            <p id="full-charge-status" class="subtitle" role="status">Loading…</p>
+            <!-- CONTROL_ONLY_START --><p id="full-charge-feedback" class="feedback" role="status"></p><!-- CONTROL_ONLY_END -->
+          </div>
+          <!-- CONTROL_ONLY_START --><button id="full-charge-toggle" class="button" type="button" aria-pressed="false" disabled>Target 100%</button><!-- CONTROL_ONLY_END -->
+        </div>
       </section>
 
       <section class="panel" aria-labelledby="charging-title">
@@ -294,9 +304,31 @@
           ? cellTimestampFormat.format(timestamp) : "Timestamp unavailable";
       }
 
+      /* CONTROL_ONLY_START */let fullChargeEnabled = false;
+      let fullChargeSaving = false;
+
+      /* CONTROL_ONLY_END */function renderFullChargeTarget(target, failed) {
+        const valid = !failed && typeof target?.enabled === "boolean" && typeof target?.active === "boolean";
+        byId("full-charge-status").textContent = !valid
+          ? "Status unavailable"
+          : target.active
+            ? "Active — targeting 100% SOC, will drop to normal target once reached"
+            : target.enabled
+              ? "Armed for 22:01 — resets to normal target once 100% is reached"
+              : "Off — using normal evening minimum SOC";
+        /* CONTROL_ONLY_START */const button = byId("full-charge-toggle");
+        if (valid) fullChargeEnabled = target.enabled;
+        if (fullChargeSaving) return;
+        button.disabled = !valid;
+        button.setAttribute("aria-pressed", String(valid && target.enabled));
+        button.className = valid && target.enabled ? "button button-primary" : "button";
+        button.textContent = valid && target.enabled ? "Cancel 100%" : "Target 100%";/* CONTROL_ONLY_END */
+      }
+
       function renderBattery(value, failed = false) {
         showCellVoltage("min", value?.minCellVoltage, value?.minVoltagePackName, value?.minCellVoltageAt);
         showCellVoltage("max", value?.maxCellVoltage, value?.maxVoltagePackName, value?.maxCellVoltageAt);
+        renderFullChargeTarget(value?.targetFullCharge, failed);
         const soc = isPercent(value?.soc) ? value.soc : null;
         const minSoc = isPercent(value?.minSoc) ? value.minSoc : null;
         showPercent(byId("battery-soc"), soc, "soc-number");
@@ -522,7 +554,28 @@
         }
       }
 
-      /* CONTROL_ONLY_START */async function changeChargeMode(location) {
+      /* CONTROL_ONLY_START */async function toggleFullCharge() {
+        const button = byId("full-charge-toggle");
+        const status = byId("full-charge-feedback");
+        const nextEnabled = !fullChargeEnabled;
+        fullChargeSaving = true;
+        button.disabled = true;
+        button.textContent = "Saving…";
+        feedback(status, "");
+        try {
+          const result = await requestJson("__CONTROL_API_PREFIX__/api/battery-full-charge", { enabled: nextEnabled });
+          if (!result.success) throw new Error(result.error || "Failed to update");
+          fullChargeSaving = false;
+          renderFullChargeTarget({ enabled: result.enabled, active: result.active }, false);
+        } catch (_) {
+          fullChargeSaving = false;
+          feedback(status, "Could not update evening 100% target. Try again.", "error");
+          button.disabled = false;
+          button.textContent = fullChargeEnabled ? "Cancel 100%" : "Target 100%";
+        }
+      }
+
+      async function changeChargeMode(location) {
         const key = location.toLowerCase();
         const select = byId(`${key}-mode`);
         const button = byId(`${key}-form`).querySelector("button");
@@ -607,6 +660,7 @@
           changeChargeMode(location);
         });
       }
+      byId("full-charge-toggle").addEventListener("click", toggleFullCharge);
       byId("retry-tasks").addEventListener("click", loadTasks);
       /* CONTROL_ONLY_END */byId("retry-modes").addEventListener("click", loadChargeModes);
       loadSolarForecasts();

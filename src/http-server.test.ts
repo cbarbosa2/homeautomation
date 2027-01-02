@@ -112,6 +112,7 @@ test("battery API exposes fresh SOC independently and clears invalid, expired an
     equal(response.headers.get("cache-control"), "no-store");
     const {
       discharge,
+      targetFullCharge,
       minCellVoltage,
       maxCellVoltage,
       minVoltagePackName,
@@ -120,6 +121,7 @@ test("battery API exposes fresh SOC independently and clears invalid, expired an
       maxCellVoltageAt,
       ...readings
     } = await response.json();
+    deepStrictEqual(targetFullCharge, { enabled: false, active: false });
     deepStrictEqual(
       {
         minCellVoltage,
@@ -531,9 +533,12 @@ test("configured CONTROL_PATH serves read-only dashboard at / and gates controls
     equal(publicHtml.includes("loadTasks"), false);
     equal(publicHtml.includes("triggerTask"), false);
     equal(publicHtml.includes("/api/trigger"), false);
+    equal(publicHtml.includes("full-charge-toggle"), false);
+    equal(publicHtml.includes("/api/battery-full-charge"), false);
     equal(publicHtml.includes(secret), false);
     equal(publicHtml.includes("CONTROL_ONLY"), false);
     equal(publicHtml.includes("READONLY_ONLY"), false);
+    match(publicHtml, /id="full-charge-status"/);
     match(publicHtml, /id="inside-mode-label"/);
     match(publicHtml, /id="outside-mode-label"/);
     match(publicHtml, /href="\/site\.webmanifest\?v=bcfddce63617"/);
@@ -552,11 +557,13 @@ test("configured CONTROL_PATH serves read-only dashboard at / and gates controls
       match(controlHtml, /<select id="outside-mode"/);
       match(controlHtml, /id="automation-title"/);
       match(controlHtml, /id="tasks"/);
+      match(controlHtml, /id="full-charge-toggle"/);
       match(
         controlHtml,
         new RegExp(`href="/${secret}/site\\.webmanifest\\?v=bcfddce63617"`),
       );
       match(controlHtml, new RegExp(`"/${secret}/api/wallbox-charge-mode"`));
+      match(controlHtml, new RegExp(`"/${secret}/api/battery-full-charge"`));
       match(controlHtml, new RegExp(`"/${secret}/api/trigger"`));
     }
 
@@ -603,6 +610,15 @@ test("configured CONTROL_PATH serves read-only dashboard at / and gates controls
         await fetch(`${base}/api/trigger`, {
           method: "POST",
           body: JSON.stringify({ taskName: "Control test task" }),
+        })
+      ).status,
+      404,
+    );
+    equal(
+      (
+        await fetch(`${base}/api/battery-full-charge`, {
+          method: "POST",
+          body: JSON.stringify({ enabled: true }),
         })
       ).status,
       404,
@@ -659,6 +675,106 @@ test("configured CONTROL_PATH serves read-only dashboard at / and gates controls
   } finally {
     scheduler.terminateAll();
     await server.stop();
+    metrics.getRegister().clear();
+  }
+});
+
+test("battery full-charge API toggles state, validates input, and honors CONTROL_PATH", async () => {
+  let state = { enabled: false, active: false };
+  let shouldFail = false;
+  const fullChargeTarget = {
+    getStatus: () => state,
+    setEnabled: async (enabled: boolean) => {
+      if (shouldFail) throw new Error("mqtt unavailable");
+      state = { enabled, active: enabled };
+      return state;
+    },
+  };
+
+  const metrics = new PrometheusMetrics();
+  const openServer = new HttpServer(
+    metrics,
+    unknownDischargeStatus,
+    undefined,
+    controlTelemetry,
+    undefined,
+    fullChargeTarget,
+  );
+  const openPort = await openServer.start(0);
+  const openBase = `http://127.0.0.1:${openPort}`;
+
+  try {
+    const html = await (await fetch(`${openBase}/`)).text();
+    match(html, /id="full-charge-toggle"/);
+    match(html, /"\/api\/battery-full-charge"/);
+
+    const invalid = await fetch(`${openBase}/api/battery-full-charge`, {
+      method: "POST",
+      body: JSON.stringify({ enabled: "yes" }),
+    });
+    equal(invalid.status, 400);
+    equal(invalid.headers.get("cache-control"), "no-store");
+
+    const enable = await fetch(`${openBase}/api/battery-full-charge`, {
+      method: "POST",
+      body: JSON.stringify({ enabled: true }),
+    });
+    equal(enable.status, 200);
+    equal(enable.headers.get("cache-control"), "no-store");
+    deepStrictEqual(await enable.json(), {
+      success: true,
+      enabled: true,
+      active: true,
+    });
+
+    const battery = await (await fetch(`${openBase}/api/battery`)).json();
+    deepStrictEqual(battery.targetFullCharge, { enabled: true, active: true });
+
+    shouldFail = true;
+    const failure = await fetch(`${openBase}/api/battery-full-charge`, {
+      method: "POST",
+      body: JSON.stringify({ enabled: false }),
+    });
+    equal(failure.status, 500);
+    shouldFail = false;
+  } finally {
+    await openServer.stop();
+  }
+
+  const secret = "battery-secret-99";
+  const gatedServer = new HttpServer(
+    metrics,
+    unknownDischargeStatus,
+    undefined,
+    controlTelemetry,
+    secret,
+    fullChargeTarget,
+  );
+  const gatedPort = await gatedServer.start(0);
+  const gatedBase = `http://127.0.0.1:${gatedPort}`;
+
+  try {
+    const unprefixed = await fetch(`${gatedBase}/api/battery-full-charge`, {
+      method: "POST",
+      body: JSON.stringify({ enabled: false }),
+    });
+    equal(unprefixed.status, 404);
+
+    const disable = await fetch(
+      `${gatedBase}/${secret}/api/battery-full-charge`,
+      {
+        method: "POST",
+        body: JSON.stringify({ enabled: false }),
+      },
+    );
+    equal(disable.status, 200);
+    deepStrictEqual(await disable.json(), {
+      success: true,
+      enabled: false,
+      active: false,
+    });
+  } finally {
+    await gatedServer.stop();
     metrics.getRegister().clear();
   }
 });

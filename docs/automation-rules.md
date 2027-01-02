@@ -145,6 +145,8 @@ target = max(F, min(max(S − 2 × H, lower), upper, 90))
 
 This reserves energy for the next day while allowing overnight consumption and leaving room for solar charging. See [the target calculation](../src/tasks/set-soc-limit-task.ts).
 
+An optional **evening 100% SOC target** can be armed from the dashboard (held in memory; discarded on service restart). When armed, the service publishes a **100%** minimum SOC at 22:01—or immediately if armed during the overnight window (22:01 inclusive to 08:00 exclusive) while battery SOC is below 100%. Once fresh battery SOC reaches **100%** (checked each minute, or immediately if already at 100% when armed overnight or at 22:01), the flag resets and minimum SOC drops to the normal calculated target for that evening's forecast date (using the normal seasonal-floor fallback and retry behavior). Cancelling the flag while active overnight also drops minimum SOC immediately to that evening's normal target. If 100% SOC is not reached before the 08:00 morning reset to 5%, the flag stays armed and tries again the following evening.
+
 ## Current limits
 
 - Start charging only with at least **10 A** available.

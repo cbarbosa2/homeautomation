@@ -36,6 +36,7 @@ class HomeAutomationApp {
   private chargingCycle: AutomaticChargingCycle;
   private forecasts: SolarForecasts;
   private telemetry: DeviceTelemetry;
+  private setSocLimitTask: SetSocLimitTask;
 
   constructor() {
     this.metrics = new PrometheusMetrics();
@@ -72,12 +73,23 @@ class HomeAutomationApp {
       metrics: this.metrics,
       logError,
     });
+    this.setSocLimitTask = new SetSocLimitTask(
+      this.mqttClient,
+      systemClock,
+      () => this.telemetry.value(CONTROL_PATHS.batterySOC),
+      (date, at) => this.forecasts.forMinimumSoc(date, at),
+    );
     this.httpServer = new HttpServer(
       this.metrics,
       () => this.chargingCycle.getBatteryDischargeStatus(),
       (at) => this.forecasts.display(at),
       this.telemetry,
       CONTROL_PATH,
+      {
+        getStatus: () => this.setSocLimitTask.getFullChargeTargetStatus(),
+        setEnabled: (enabled) =>
+          this.setSocLimitTask.setTargetFullCharge(enabled),
+      },
     );
   }
 
@@ -183,13 +195,9 @@ class HomeAutomationApp {
       logError(`Error refreshing solar forecasts: ${error}`);
     });
 
-    const setSocLimitTask = new SetSocLimitTask(
-      this.mqttClient,
-      systemClock,
-      () => this.telemetry.value(CONTROL_PATHS.batterySOC),
-      (date, at) => this.forecasts.forMinimumSoc(date, at),
+    scheduler.cron("Setup Min SOC", "* * * * *", () =>
+      this.setSocLimitTask.tick(),
     );
-    scheduler.cron("Setup Min SOC", "* * * * *", () => setSocLimitTask.tick());
   }
 
   private async loadPersistedSettings(): Promise<void> {

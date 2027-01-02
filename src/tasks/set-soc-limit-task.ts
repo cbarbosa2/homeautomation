@@ -37,16 +37,45 @@ export function calculateEveningSOC(
   );
 }
 
+export interface FullChargeTargetStatus {
+  enabled: boolean;
+  active: boolean;
+}
+
+function isOvernightSocWindow(instant: Temporal.Instant): boolean {
+  const local = lisbonTime(instant);
+  return (
+    local.hour < 8 ||
+    local.hour > 22 ||
+    (local.hour === 22 && local.minute >= 1)
+  );
+}
+
+function overnightTargetDate(instant: Temporal.Instant): Temporal.PlainDate {
+  const local = lisbonTime(instant);
+  return local.hour >= 22
+    ? local.toPlainDate().add({ days: 1 })
+    : local.toPlainDate();
+}
+
 export class SetSocLimitTask {
   private readonly topic =
     `W/${VICTRON_PORTAL_ID}/settings/0/Settings/CGwacs/BatteryLife/MinimumSocLimit`;
   private lastMinute: Temporal.Instant;
+  private targetFullCharge = false;
+  private fullChargeActive:
+    | {
+        targetDate: Temporal.PlainDate;
+        published: boolean;
+      }
+    | undefined;
   private pending:
     | {
         targetDate: Temporal.PlainDate;
         retryUntil: Temporal.Instant;
         retryAt: Temporal.Instant;
         fallbackPublished: boolean;
+        stopAfterFallback: boolean;
       }
     | undefined;
 
@@ -64,6 +93,67 @@ export class SetSocLimitTask {
       smallestUnit: "minute",
       roundingMode: "floor",
     });
+  }
+
+  public getFullChargeTargetStatus(): FullChargeTargetStatus {
+    return {
+      enabled: this.targetFullCharge,
+      active: this.fullChargeActive !== undefined,
+    };
+  }
+
+  public async setTargetFullCharge(
+    enabled: boolean,
+  ): Promise<FullChargeTargetStatus> {
+    if (enabled) {
+      if (this.targetFullCharge) {
+        return this.getFullChargeTargetStatus();
+      }
+
+      const now = this.clock();
+      if (!isOvernightSocWindow(now)) {
+        this.targetFullCharge = true;
+        return this.getFullChargeTargetStatus();
+      }
+
+      const targetDate = overnightTargetDate(now);
+      const minute = now.round({
+        smallestUnit: "minute",
+        roundingMode: "floor",
+      });
+      if (this.isAtFullSoc()) {
+        this.targetFullCharge = false;
+        this.fullChargeActive = undefined;
+        this.startNormalEveningPending(targetDate, minute, true);
+        await this.processPending(minute);
+        return this.getFullChargeTargetStatus();
+      }
+
+      await this.publishFullChargeLimit();
+      this.pending = undefined;
+      this.targetFullCharge = true;
+      this.fullChargeActive = { targetDate, published: true };
+      return this.getFullChargeTargetStatus();
+    }
+
+    if (!this.targetFullCharge && !this.fullChargeActive) {
+      return this.getFullChargeTargetStatus();
+    }
+
+    const active = this.fullChargeActive;
+    this.targetFullCharge = false;
+    this.fullChargeActive = undefined;
+
+    if (active) {
+      const minute = this.clock().round({
+        smallestUnit: "minute",
+        roundingMode: "floor",
+      });
+      this.startNormalEveningPending(active.targetDate, minute, true);
+      await this.processPending(minute);
+    }
+
+    return this.getFullChargeTargetStatus();
   }
 
   public executeInMorning(): Promise<void> {
@@ -112,35 +202,110 @@ export class SetSocLimitTask {
     ) {
       this.pending = undefined;
     }
-    if (now.hour === 8 && now.minute === 0) await this.executeInMorning();
+    if (now.hour === 8 && now.minute === 0) {
+      this.pending = undefined;
+      this.fullChargeActive = undefined;
+      await this.executeInMorning();
+      return;
+    }
     if (now.hour === 22 && now.minute === 1) {
       const targetDate = now.toPlainDate().add({ days: 1 });
+      if (this.targetFullCharge) {
+        if (this.isAtFullSoc()) {
+          this.targetFullCharge = false;
+          this.fullChargeActive = undefined;
+          this.startNormalEveningPending(targetDate, minute);
+        } else {
+          this.pending = undefined;
+          this.fullChargeActive = { targetDate, published: false };
+        }
+      } else {
+        this.startNormalEveningPending(targetDate, minute);
+      }
+    }
+    if (this.fullChargeActive) {
+      if (this.isAtFullSoc()) {
+        const { targetDate } = this.fullChargeActive;
+        this.targetFullCharge = false;
+        this.fullChargeActive = undefined;
+        this.startNormalEveningPending(targetDate, minute, true);
+      } else if (!this.fullChargeActive.published) {
+        await this.publishFullChargeLimit();
+        this.fullChargeActive.published = true;
+      }
+    }
+    await this.processPending(minute);
+  }
+
+  private isAtFullSoc(): boolean {
+    const rawSoc = this.readSoc();
+    return finite(rawSoc) && rawSoc >= 100;
+  }
+
+  private publishFullChargeLimit(): Promise<void> {
+    return this.mqttClient.publishJson(this.topic, { value: 100 });
+  }
+
+  private startNormalEveningPending(
+    targetDate: Temporal.PlainDate,
+    minute: Temporal.Instant,
+    allowPostMidnightDrop = false,
+  ): void {
+    const normalRetryUntil = targetDate
+      .toZonedDateTime({
+        timeZone: "Europe/Lisbon",
+        plainTime: Temporal.PlainTime.from({ hour: 0, minute: 1 }),
+      })
+      .toInstant();
+    if (
+      allowPostMidnightDrop &&
+      Temporal.Instant.compare(minute, normalRetryUntil) > 0
+    ) {
       this.pending = {
         targetDate,
         retryUntil: targetDate
           .toZonedDateTime({
             timeZone: "Europe/Lisbon",
-            plainTime: Temporal.PlainTime.from({ hour: 0, minute: 1 }),
+            plainTime: Temporal.PlainTime.from({ hour: 7, minute: 59 }),
           })
           .toInstant(),
         retryAt: minute,
         fallbackPublished: false,
+        stopAfterFallback: true,
       };
+      return;
     }
+
+    this.pending = {
+      targetDate,
+      retryUntil: normalRetryUntil,
+      retryAt: minute,
+      fallbackPublished: false,
+      stopAfterFallback: false,
+    };
+  }
+
+  private async processPending(minute: Temporal.Instant): Promise<void> {
     if (
-      this.pending &&
-      Temporal.Instant.compare(minute, this.pending.retryAt) >= 0
+      !this.pending ||
+      Temporal.Instant.compare(minute, this.pending.retryAt) < 0
     ) {
-      this.pending.retryAt = minute.add({ minutes: 5 });
-      const shouldFallback = !this.pending.fallbackPublished;
-      if (
-        await this.executeInEvening(this.pending.targetDate, {
-          fallback: shouldFallback,
-        })
-      ) {
+      return;
+    }
+
+    const pending = this.pending;
+    pending.retryAt = minute.add({ minutes: 5 });
+    const shouldFallback = !pending.fallbackPublished;
+    if (
+      await this.executeInEvening(pending.targetDate, {
+        fallback: shouldFallback,
+      })
+    ) {
+      this.pending = undefined;
+    } else if (shouldFallback) {
+      pending.fallbackPublished = true;
+      if (pending.stopAfterFallback) {
         this.pending = undefined;
-      } else if (shouldFallback) {
-        this.pending.fallbackPublished = true;
       }
     }
   }

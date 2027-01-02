@@ -21,6 +21,7 @@ import { CONTROL_PATHS, wallboxPath } from "./device-topics.ts";
 import { lisbonTime, systemClock } from "./lisbon-clock.ts";
 
 import type { BatteryDischargeStatus } from "./power-controller/battery-support-controller.ts";
+import type { FullChargeTargetStatus } from "./tasks/set-soc-limit-task.ts";
 
 export class HttpServer {
   private server: Server | null = null;
@@ -36,6 +37,13 @@ export class HttpServer {
       | undefined,
     private readonly telemetry: Pick<DeviceTelemetry, "value" | "cellHistory">,
     controlPath?: string,
+    private readonly fullChargeTarget: {
+      getStatus: () => FullChargeTargetStatus;
+      setEnabled: (enabled: boolean) => Promise<FullChargeTargetStatus>;
+    } = {
+      getStatus: () => ({ enabled: false, active: false }),
+      setEnabled: async () => ({ enabled: false, active: false }),
+    },
   ) {
     this.metrics = metrics;
     this.buildTimestamp = this.readBuildTimestamp();
@@ -129,6 +137,12 @@ export class HttpServer {
         ) {
           return await this.handleSetWallboxChargeMode(request);
         }
+        if (
+          controlSubpath === "/api/battery-full-charge" &&
+          request.method === "POST"
+        ) {
+          return await this.handleSetBatteryFullCharge(request);
+        }
         if (controlSubpath === "/api/trigger" && request.method === "POST") {
           return await this.handleTriggerTask(request);
         }
@@ -146,10 +160,19 @@ export class HttpServer {
             soc: this.telemetry.value(CONTROL_PATHS.batterySOC) ?? null,
             minSoc: this.telemetry.value(CONTROL_PATHS.batteryMinSOC) ?? null,
             discharge: this.readDischargeStatus(),
+            targetFullCharge: this.fullChargeTarget.getStatus(),
             ...this.telemetry.cellHistory(),
           },
           { headers: { "Cache-Control": "no-store" } },
         );
+      }
+
+      if (
+        this.controlPath === undefined &&
+        url.pathname === "/api/battery-full-charge" &&
+        request.method === "POST"
+      ) {
+        return await this.handleSetBatteryFullCharge(request);
       }
 
       if (url.pathname === "/api/solar-forecasts" && request.method === "GET") {
@@ -551,6 +574,31 @@ export class HttpServer {
       return new Response(
         JSON.stringify({ success: false, error: String(error) }),
         { status: 500, headers: { "Content-Type": "application/json" } },
+      );
+    }
+  }
+
+  private async handleSetBatteryFullCharge(
+    request: Request,
+  ): Promise<Response> {
+    try {
+      const body = await request.json();
+      if (typeof body?.enabled !== "boolean") {
+        return Response.json(
+          { success: false, error: "Invalid enabled value" },
+          { status: 400, headers: { "Cache-Control": "no-store" } },
+        );
+      }
+
+      const status = await this.fullChargeTarget.setEnabled(body.enabled);
+      return Response.json(
+        { success: true, ...status },
+        { headers: { "Cache-Control": "no-store" } },
+      );
+    } catch (error) {
+      return Response.json(
+        { success: false, error: String(error) },
+        { status: 500, headers: { "Cache-Control": "no-store" } },
       );
     }
   }

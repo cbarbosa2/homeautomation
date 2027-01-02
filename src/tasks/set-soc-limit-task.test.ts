@@ -515,3 +515,292 @@ test("failed MQTT publish on first fallback retries fallback once MQTT recovers"
   await task.tick();
   assertEquals(values, [30, calculateEveningSOC(50, 0, now)]);
 });
+
+test("armed 100% target publishes 100 at 22:01 and drops to normal evening target once 100% SOC is reached", async () => {
+  let now = Temporal.Instant.from("2026-07-01T14:00:00Z"); // 15:00 Lisbon
+  let soc = 55;
+  const dates: string[] = [];
+  const values: unknown[] = [];
+  const task = new SetSocLimitTask(
+    {
+      publishJson: async (_, data) => {
+        const { value } = data;
+        values.push(value);
+      },
+    },
+    () => now,
+    () => soc,
+    (date) => {
+      dates.push(date.toString());
+      return 20_000;
+    },
+  );
+
+  assertEquals(await task.setTargetFullCharge(true), {
+    enabled: true,
+    active: false,
+  });
+  assertEquals(values, []);
+
+  // 22:00 Lisbon (21:00Z): still armed, not yet active.
+  now = Temporal.Instant.from("2026-07-01T21:00:00Z");
+  await task.tick();
+  assertEquals(values, []);
+
+  // 22:01 Lisbon (21:01Z): publishes 100 and becomes active.
+  now = Temporal.Instant.from("2026-07-01T21:01:00Z");
+  await task.tick();
+  assertEquals(values, [100]);
+  assertEquals(task.getFullChargeTargetStatus(), {
+    enabled: true,
+    active: true,
+  });
+
+  // 02:30 Lisbon (01:30Z): still charging at 99%.
+  soc = 99;
+  now = Temporal.Instant.from("2026-07-02T01:30:00Z");
+  await task.tick();
+  assertEquals(values, [100]);
+
+  // 02:31 Lisbon (01:31Z): reaches 100% -> resets flag and drops to normal target for 2026-07-02.
+  soc = 100;
+  now = Temporal.Instant.from("2026-07-02T01:31:00Z");
+  await task.tick();
+  const expectedNormal = calculateEveningSOC(100, 20, now);
+  assertEquals(values, [100, expectedNormal]);
+  assertEquals(dates, ["2026-07-02"]);
+  assertEquals(task.getFullChargeTargetStatus(), {
+    enabled: false,
+    active: false,
+  });
+
+  // Next evening at 22:01 runs normal target since flag was reset.
+  soc = 40;
+  now = Temporal.Instant.from("2026-07-02T21:01:00Z");
+  await task.tick();
+  assertEquals(values, [100, expectedNormal, calculateEveningSOC(40, 20, now)]);
+});
+
+test("enabling 100% target during overnight window applies immediately and cancels pending retries", async () => {
+  let now = Temporal.Instant.from("2026-01-01T22:00:00Z");
+  let soc = 45;
+  let forecast: number | undefined;
+  const values: unknown[] = [];
+  const task = new SetSocLimitTask(
+    {
+      publishJson: async (_, data) => {
+        const { value } = data;
+        values.push(value);
+      },
+    },
+    () => now,
+    () => soc,
+    () => forecast,
+  );
+
+  // 22:01 without flag: publishes seasonal floor (30) and schedules retries.
+  now = Temporal.Instant.from("2026-01-01T22:01:00Z");
+  await task.tick();
+  assertEquals(values, [30]);
+
+  // 22:03: user enables 100% target -> immediately publishes 100 and cancels retry.
+  now = Temporal.Instant.from("2026-01-01T22:03:00Z");
+  assertEquals(await task.setTargetFullCharge(true), {
+    enabled: true,
+    active: true,
+  });
+  assertEquals(values, [30, 100]);
+
+  // 22:06: forecast arrives, but normal retry was cancelled so 100 stays in effect.
+  forecast = 5000;
+  now = Temporal.Instant.from("2026-01-01T22:06:00Z");
+  await task.tick();
+  assertEquals(values, [30, 100]);
+
+  // 23:00: reaches 100% -> drops to normal evening target.
+  soc = 100;
+  now = Temporal.Instant.from("2026-01-01T23:00:00Z");
+  await task.tick();
+  assertEquals(values, [30, 100, calculateEveningSOC(100, 5, now)]);
+  assertEquals(task.getFullChargeTargetStatus(), {
+    enabled: false,
+    active: false,
+  });
+});
+
+test("enabling 100% target overnight when already at 100% resets immediately to normal target", async () => {
+  const now = Temporal.Instant.from("2026-01-02T01:00:00Z");
+  const values: unknown[] = [];
+  const task = new SetSocLimitTask(
+    {
+      publishJson: async (_, data) => {
+        const { value } = data;
+        values.push(value);
+      },
+    },
+    () => now,
+    () => 100,
+    () => 10_000,
+  );
+
+  assertEquals(await task.setTargetFullCharge(true), {
+    enabled: false,
+    active: false,
+  });
+  assertEquals(values, [calculateEveningSOC(100, 10, now)]);
+});
+
+test("cancelling 100% target mid-night drops to normal target; cancelling during day publishes nothing", async () => {
+  let now = Temporal.Instant.from("2026-01-01T15:00:00Z");
+  const values: unknown[] = [];
+  const task = new SetSocLimitTask(
+    {
+      publishJson: async (_, data) => {
+        const { value } = data;
+        values.push(value);
+      },
+    },
+    () => now,
+    () => 60,
+    () => 5000,
+  );
+
+  await task.setTargetFullCharge(true);
+  assertEquals(await task.setTargetFullCharge(false), {
+    enabled: false,
+    active: false,
+  });
+  assertEquals(values, []);
+
+  // Re-arm and activate overnight.
+  now = Temporal.Instant.from("2026-01-01T23:00:00Z");
+  await task.setTargetFullCharge(true);
+  assertEquals(values, [100]);
+
+  // Cancel mid-night -> immediately drops to normal evening target.
+  now = Temporal.Instant.from("2026-01-01T23:15:00Z");
+  assertEquals(await task.setTargetFullCharge(false), {
+    enabled: false,
+    active: false,
+  });
+  assertEquals(values, [100, calculateEveningSOC(60, 5, now)]);
+});
+
+test("unachieved 100% target stays armed across 08:00 morning reset and retries next evening", async () => {
+  let now = Temporal.Instant.from("2026-01-01T22:00:00Z");
+  let soc = 40;
+  const values: unknown[] = [];
+  const task = new SetSocLimitTask(
+    {
+      publishJson: async (_, data) => {
+        const { value } = data;
+        values.push(value);
+      },
+    },
+    () => now,
+    () => soc,
+    () => 10_000,
+  );
+
+  await task.setTargetFullCharge(true);
+  now = Temporal.Instant.from("2026-01-01T22:01:00Z");
+  await task.tick();
+  assertEquals(values, [100]);
+
+  // Morning reset at 08:00 without reaching 100%: drops to 5%, clears active, keeps enabled.
+  soc = 92;
+  now = Temporal.Instant.from("2026-01-02T08:00:00Z");
+  await task.tick();
+  assertEquals(values, [100, 5]);
+  assertEquals(task.getFullChargeTargetStatus(), {
+    enabled: true,
+    active: false,
+  });
+
+  // Following evening at 22:01 tries 100% again.
+  now = Temporal.Instant.from("2026-01-02T22:01:00Z");
+  await task.tick();
+  assertEquals(values, [100, 5, 100]);
+  assertEquals(task.getFullChargeTargetStatus(), {
+    enabled: true,
+    active: true,
+  });
+});
+
+test("reaching 100% after midnight without forecast falls back to seasonal floor once", async () => {
+  let now = Temporal.Instant.from("2026-01-01T22:00:00Z");
+  let soc = 50;
+  const values: unknown[] = [];
+  const task = new SetSocLimitTask(
+    {
+      publishJson: async (_, data) => {
+        const { value } = data;
+        values.push(value);
+      },
+    },
+    () => now,
+    () => soc,
+    () => undefined,
+  );
+
+  await task.setTargetFullCharge(true);
+  now = Temporal.Instant.from("2026-01-01T22:01:00Z");
+  await task.tick();
+  assertEquals(values, [100]);
+
+  // 02:00: reaches 100% without forecast -> publishes winter seasonal floor (30) once.
+  soc = 100;
+  now = Temporal.Instant.from("2026-01-02T02:00:00Z");
+  await task.tick();
+  assertEquals(values, [100, 30]);
+  assertEquals(task.getFullChargeTargetStatus(), {
+    enabled: false,
+    active: false,
+  });
+
+  // Subsequent ticks do not republish fallback.
+  now = Temporal.Instant.from("2026-01-02T02:05:00Z");
+  await task.tick();
+  assertEquals(values, [100, 30]);
+});
+
+test("MQTT failure on immediate enable leaves flag off and 22:01 failure retries on next minute", async () => {
+  let now = Temporal.Instant.from("2026-01-01T23:00:00Z");
+  let fail = true;
+  const values: unknown[] = [];
+  const task = new SetSocLimitTask(
+    {
+      publishJson: async (_, data) => {
+        if (fail) throw new Error("mqtt down");
+        const { value } = data;
+        values.push(value);
+      },
+    },
+    () => now,
+    () => 50,
+    () => 0,
+  );
+
+  // Immediate enable fails cleanly without arming.
+  await assertRejects(() => task.setTargetFullCharge(true), /mqtt down/);
+  assertEquals(task.getFullChargeTargetStatus(), {
+    enabled: false,
+    active: false,
+  });
+
+  // Arm during day, then fail at 22:01 and recover at 22:02.
+  now = Temporal.Instant.from("2026-01-02T14:00:00Z");
+  await task.setTargetFullCharge(true);
+  now = Temporal.Instant.from("2026-01-02T22:01:00Z");
+  await assertRejects(() => task.tick(), /mqtt down/);
+  assertEquals(values, []);
+
+  fail = false;
+  now = Temporal.Instant.from("2026-01-02T22:02:00Z");
+  await task.tick();
+  assertEquals(values, [100]);
+  assertEquals(task.getFullChargeTargetStatus(), {
+    enabled: true,
+    active: true,
+  });
+});

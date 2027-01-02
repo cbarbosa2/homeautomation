@@ -75,10 +75,15 @@ labels without mode controls or the Automation panel, while `GET /<CONTROL_PATH>
 serves the interactive dashboard including mode controls and the Automation panel
 (with `Cache-Control: no-store`, `X-Robots-Tag: noindex, nofollow`, and
 a dynamic `/<CONTROL_PATH>/site.webmanifest` so mobile "Add to Home Screen"
-shortcuts open directly in control mode). In that mode, `POST /api/wallbox-charge-mode`
-and `POST /api/trigger` return `404` and require the `/<CONTROL_PATH>` prefix.
+shortcuts open directly in control mode). In that mode, `POST /api/wallbox-charge-mode`,
+`POST /api/battery-full-charge`, and `POST /api/trigger` return `404` and require
+the `/<CONTROL_PATH>` prefix.
 `GET /api/battery` returns
-`{ "soc": 72, "minSoc": 30, "discharge": { "state": "available", "reason": "SOC is above minimum SOC + 4 percentage points; discharge is assumed available. Charging remains subject to mode and power limits." } }`.
+`{ "soc": 72, "minSoc": 30, "discharge": { "state": "available", "reason": "SOC is above minimum SOC + 4 percentage points; discharge is assumed available. Charging remains subject to mode and power limits." }, "targetFullCharge": { "enabled": false, "active": false } }`.
+`POST /api/battery-full-charge` (or `POST /<CONTROL_PATH>/api/battery-full-charge`
+when `CONTROL_PATH` is set) accepts `{ "enabled": true | false }` to arm or cancel
+the in-memory evening 100% SOC target; `GET /` shows its read-only status when
+`CONTROL_PATH` is configured, while `/<CONTROL_PATH>` includes the toggle button.
 SOC values come from validated control telemetry, with each value
 independently `null` when missing, invalid, disconnected, or more than 60 seconds
 old. The response is not cached. The dashboard polls battery readings every ten
