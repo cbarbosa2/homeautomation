@@ -51,6 +51,8 @@ test("Node HTTP adapter preserves dashboard, APIs, metrics and request bodies", 
         ),
       );
     }
+    match(html, /id="automation-title"/);
+    match(html, /"\/api\/trigger"/);
     const telemetry = await fetch(`${base}/metrics`);
     equal(telemetry.status, 200);
     match(await telemetry.text(), /mqtt_connection_status/);
@@ -525,6 +527,10 @@ test("configured CONTROL_PATH serves read-only dashboard at / and gates controls
     const publicHtml = await publicDashboard.text();
     equal(publicHtml.includes("<select"), false);
     equal(publicHtml.includes("changeChargeMode"), false);
+    equal(publicHtml.includes("automation-title"), false);
+    equal(publicHtml.includes("loadTasks"), false);
+    equal(publicHtml.includes("triggerTask"), false);
+    equal(publicHtml.includes("/api/trigger"), false);
     equal(publicHtml.includes(secret), false);
     equal(publicHtml.includes("CONTROL_ONLY"), false);
     equal(publicHtml.includes("READONLY_ONLY"), false);
@@ -544,11 +550,14 @@ test("configured CONTROL_PATH serves read-only dashboard at / and gates controls
       equal(controlHtml.includes("inside-mode-label"), false);
       match(controlHtml, /<select id="inside-mode"/);
       match(controlHtml, /<select id="outside-mode"/);
+      match(controlHtml, /id="automation-title"/);
+      match(controlHtml, /id="tasks"/);
       match(
         controlHtml,
         new RegExp(`href="/${secret}/site\\.webmanifest\\?v=bcfddce63617"`),
       );
       match(controlHtml, new RegExp(`"/${secret}/api/wallbox-charge-mode"`));
+      match(controlHtml, new RegExp(`"/${secret}/api/trigger"`));
     }
 
     // Dynamic manifest preserves the secret path for Add to Home Screen.

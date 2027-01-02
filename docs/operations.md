@@ -67,11 +67,13 @@ With the default port:
 The health endpoint returns `OK`; it does not verify MQTT connectivity or external services. Metrics include process metrics, MQTT message counts and connection status, errors, and device/energy telemetry. Charge-mode gauges use 1=Manual, 2=Sun, 3=Reserve, 4=Battery, 5=Night and 6=Max. Definitions are in [metrics.ts](../src/prometheus/metrics.ts); registration is in [prometheus.ts](../src/prometheus/prometheus.ts).
 
 The Home Energy dashboard displays current home battery SOC and minimum SOC,
-wallbox mode controls, vehicle SOC, and daily solar forecasts. When `CONTROL_PATH`
+wallbox mode controls, vehicle SOC, daily solar forecasts, and a compact
+Automation list of scheduled jobs (cron expressions in UTC). When `CONTROL_PATH`
 is configured in `.env` (for example generated with `openssl rand -hex 12`),
 `GET /` serves a read-only dashboard displaying current charge modes as plain
-labels without mode controls, while `GET /<CONTROL_PATH>` serves the interactive
-dashboard (with `Cache-Control: no-store`, `X-Robots-Tag: noindex, nofollow`, and
+labels without mode controls or the Automation panel, while `GET /<CONTROL_PATH>`
+serves the interactive dashboard including mode controls and the Automation panel
+(with `Cache-Control: no-store`, `X-Robots-Tag: noindex, nofollow`, and
 a dynamic `/<CONTROL_PATH>/site.webmanifest` so mobile "Add to Home Screen"
 shortcuts open directly in control mode). In that mode, `POST /api/wallbox-charge-mode`
 and `POST /api/trigger` return `404` and require the `/<CONTROL_PATH>` prefix.
