@@ -1,4 +1,5 @@
 import { POWER_CONTROL_ENABLED } from "../constants.ts";
+import type { WallSwitchNotification } from "../device-telemetry.ts";
 import { events, WallboxChargeMode, WallboxLocation } from "../globals.ts";
 import type { MqttClient } from "../mqtt-client.ts";
 import {
@@ -46,7 +47,7 @@ export function setupWallSwitchHandler(
     commandType: CommandType,
   ): void => {
     event.subscribe(async (payload) => {
-      if (Number(payload) !== AMPS_FORCING_MANUAL_MODE) return;
+      if (payload !== AMPS_FORCING_MANUAL_MODE) return;
 
       const saved = setChargeMode(metrics, location, WallboxChargeMode.Manual);
       await Promise.all([
@@ -93,23 +94,19 @@ function setWallboxOutOfManualCurrent(
 
 async function handleWallSwitch(
   metrics: PrometheusMetrics,
-  payload: {
-    params: { events: { id: number; event: string }[] };
-  },
+  payload: WallSwitchNotification,
 ): Promise<void> {
-  const { id, event } = payload.params.events[0] as {
-    id: number;
-    event: string;
-  };
+  const firstEvent = payload.params.events[0];
+  if (!firstEvent) return;
+  const { id, event } = firstEvent;
 
-  const pushes = PUSH_COUNT_BY_EVENT.get(String(event));
+  const pushes = PUSH_COUNT_BY_EVENT.get(event);
   if (pushes === undefined) return;
 
   const mode = mapIdAndPushesToChargeMode.get(`${id}_${pushes}`);
   if (mode == null) return;
 
-  const location = [0, 1].includes(Number(id))
-    ? WallboxLocation.Inside
-    : WallboxLocation.Outside;
+  const location =
+    id === 0 || id === 1 ? WallboxLocation.Inside : WallboxLocation.Outside;
   await setChargeMode(metrics, location, mode);
 }

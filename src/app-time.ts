@@ -6,7 +6,9 @@ export const APP_TIME_ZONE = "Europe/Lisbon";
 export const NIGHT_START = Temporal.PlainTime.from({ hour: 22, minute: 0 });
 export const NIGHT_END = Temporal.PlainTime.from({ hour: 8, minute: 0 });
 
-export const systemClock: Clock = () => Temporal.Now.instant();
+export function systemClock(): Temporal.Instant {
+  return Temporal.Now.instant();
+}
 
 export function appTime(instant: Temporal.Instant): Temporal.ZonedDateTime {
   return instant.toZonedDateTimeISO(APP_TIME_ZONE);

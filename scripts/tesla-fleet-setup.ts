@@ -122,34 +122,40 @@ async function verifyPublicKeyHosted(expectedPublicKey: string): Promise<void> {
   console.log("Hosted public key verified.");
 }
 
-async function registerPartnerDomain(
-  clientId: string,
-  clientSecret: string,
-): Promise<void> {
-  console.log(`Requesting partner token for ${apiBase} ...`);
+async function requestTeslaToken(
+  params: Record<string, string>,
+  errorPrefix: string,
+): Promise<TeslaTokenResponse> {
   const tokenResponse = await fetch(TESLA_TOKEN_URL, {
     method: "POST",
     headers: { "Content-Type": "application/x-www-form-urlencoded" },
-    body: new URLSearchParams({
-      grant_type: "client_credentials",
-      client_id: clientId,
-      client_secret: clientSecret,
-      scope: "openid vehicle_device_data",
-      audience: apiBase,
-    }),
+    body: new URLSearchParams(params),
     signal: AbortSignal.timeout(30000),
   });
 
   if (!tokenResponse.ok) {
     const body = await tokenResponse.text();
-    throw new Error(
-      `Tesla partner token request failed (${tokenResponse.status}): ${body}`,
-    );
+    throw new Error(`${errorPrefix} (${tokenResponse.status}): ${body}`);
   }
 
-  const partnerToken = (await tokenResponse.json()) as {
-    access_token?: string;
-  };
+  return (await tokenResponse.json()) as TeslaTokenResponse;
+}
+
+async function registerPartnerDomain(
+  clientId: string,
+  clientSecret: string,
+): Promise<void> {
+  console.log(`Requesting partner token for ${apiBase} ...`);
+  const partnerToken = await requestTeslaToken(
+    {
+      grant_type: "client_credentials",
+      client_id: clientId,
+      client_secret: clientSecret,
+      scope: "openid vehicle_device_data",
+      audience: apiBase,
+    },
+    "Tesla partner token request failed",
+  );
   if (!partnerToken.access_token) {
     throw new Error(
       "Tesla partner token response did not include access_token",
@@ -242,28 +248,17 @@ try {
 const code = extractAuthorizationCode(pasted, state);
 
 console.log("Exchanging authorization code for tokens ...");
-const tokenResponse = await fetch(TESLA_TOKEN_URL, {
-  method: "POST",
-  headers: { "Content-Type": "application/x-www-form-urlencoded" },
-  body: new URLSearchParams({
+const tokens = await requestTeslaToken(
+  {
     grant_type: "authorization_code",
     client_id: clientId,
     client_secret: clientSecret,
     code,
     redirect_uri: redirectUri,
     audience: apiBase,
-  }),
-  signal: AbortSignal.timeout(30000),
-});
-
-if (!tokenResponse.ok) {
-  const body = await tokenResponse.text();
-  throw new Error(
-    `Tesla token exchange failed (${tokenResponse.status}): ${body}`,
-  );
-}
-
-const tokens = (await tokenResponse.json()) as TeslaTokenResponse;
+  },
+  "Tesla token exchange failed",
+);
 await saveTeslaTokens(tokens);
 
 const vehiclesResponse = await teslaApi(
@@ -272,7 +267,7 @@ const vehiclesResponse = await teslaApi(
   {},
   { apiBase },
 );
-if (vehiclesResponse.status < 200 || vehiclesResponse.status >= 300) {
+if (!vehiclesResponse.ok) {
   throw new Error(`Failed to list Tesla vehicles (${vehiclesResponse.status})`);
 }
 

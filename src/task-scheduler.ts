@@ -35,12 +35,6 @@ export class TaskScheduler {
     };
   }
 
-  /**
-   * Schedule a task using cron expression
-   * @param name - Unique name for the task
-   * @param cronExpression - Standard cron expression (e.g., "0 8 * * *" for 8 AM daily)
-   * @param handler - Function to execute
-   */
   cron(
     name: string,
     cronExpression: string,
@@ -67,12 +61,6 @@ export class TaskScheduler {
     });
   }
 
-  /**
-   * Schedule a task to run at the given interval
-   * @param name - Unique name for the task
-   * @param duration - Time between executions
-   * @param handler - Function to execute
-   */
   interval(
     name: string,
     duration: Temporal.Duration,
@@ -85,11 +73,8 @@ export class TaskScheduler {
     const intervalHandler = this.wrapHandler(name, handler, true);
 
     this.stop(name);
-
-    // Execute immediately
     void intervalHandler();
 
-    // Then schedule recurring
     const intervalId = setInterval(
       intervalHandler,
       duration.total("milliseconds"),
@@ -103,35 +88,20 @@ export class TaskScheduler {
     });
   }
 
-  /**
-   * Get all task information
-   */
   getAllTaskInfo(): TaskInfo[] {
     return Array.from(this.scheduledTasks.values());
   }
 
-  /**
-   * Manually trigger a task by name
-   */
   async triggerTask(name: string): Promise<boolean> {
     const task = this.scheduledTasks.get(name);
     if (!task) return false;
 
     logInfo(`🔄 Manually triggering task: ${name}`);
-    try {
-      await task.handler();
-      logInfo(`✅ Manually triggered task completed: ${name}`);
-      return true;
-    } catch (error) {
-      logError(`❌ Error manually triggering task "${name}":`, error);
-      return false;
-    }
+    await task.handler();
+    logInfo(`✅ Manually triggered task completed: ${name}`);
+    return true;
   }
 
-  /**
-   * Stop a scheduled task
-   * @param name - Name of the task to stop
-   */
   stop(name: string): boolean {
     const task = this.scheduledTasks.get(name);
     if (!task) return false;
@@ -143,9 +113,6 @@ export class TaskScheduler {
     return true;
   }
 
-  /**
-   * Terminate all scheduled tasks
-   */
   terminateAll(): void {
     logInfo("🛑 Terminating all scheduled tasks...");
     for (const name of this.scheduledTasks.keys()) {
@@ -155,5 +122,4 @@ export class TaskScheduler {
   }
 }
 
-// Export a singleton instance
 export const scheduler = new TaskScheduler();

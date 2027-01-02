@@ -192,5 +192,4 @@ export const METRICS = {
       description: "Shed temperature in celsius",
     },
   },
-  HISTOGRAMS: {},
 } as const;

@@ -5,7 +5,7 @@ import { LogLayer } from "loglayer";
 import { LogflareTransport } from "@loglayer/transport-logflare";
 import { serializeError } from "serialize-error";
 
-export const { LOGLAYER_SOURCE_ID, LOGLAYER_API_KEY } = process.env;
+const { LOGLAYER_SOURCE_ID, LOGLAYER_API_KEY } = process.env;
 
 // Determine a host identifier synchronously. Prefer explicit env `HOST_ID`,
 // then `HOSTNAME`, then `/etc/hostname`, else fall back to 'unknown-host'.

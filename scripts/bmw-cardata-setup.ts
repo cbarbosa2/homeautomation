@@ -1,3 +1,4 @@
+import { createHash, randomBytes } from "node:crypto";
 import { loadEnv } from "../src/load-env.ts";
 import {
   BMW_SOC_DESCRIPTORS,
@@ -13,10 +14,6 @@ const { BMW_CARDATA_CLIENT_ID } = process.env;
 const clientId = BMW_CARDATA_CLIENT_ID?.trim();
 if (!clientId) throw new Error("Set BMW_CARDATA_CLIENT_ID in .env first");
 
-function base64url(bytes: Uint8Array): string {
-  return Buffer.from(bytes).toString("base64url");
-}
-
 function extractVehicleMappings(mappings: unknown): unknown {
   if (Array.isArray(mappings)) return mappings;
   if (mappings && typeof mappings === "object" && "vehicles" in mappings) {
@@ -25,12 +22,8 @@ function extractVehicleMappings(mappings: unknown): unknown {
   return [mappings];
 }
 
-const verifier = base64url(crypto.getRandomValues(new Uint8Array(32)));
-const challenge = base64url(
-  new Uint8Array(
-    await crypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier)),
-  ),
-);
+const verifier = randomBytes(32).toString("base64url");
+const challenge = createHash("sha256").update(verifier).digest("base64url");
 const deviceResponse = await fetch(
   "https://customer.bmwgroup.com/gcdm/oauth/device/code",
   {

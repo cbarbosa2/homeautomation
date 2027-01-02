@@ -7,7 +7,6 @@ export class PrometheusMetrics {
 
   private counters: Map<string, client.Counter> = new Map();
   private gauges: Map<string, client.Gauge> = new Map();
-  private histograms: Map<string, client.Histogram> = new Map();
 
   constructor() {
     this.register = new client.Registry();
@@ -71,26 +70,6 @@ export class PrometheusMetrics {
 
     this.gauges.set(name, gauge);
     return gauge;
-  }
-
-  createHistogram(
-    name: string,
-    help: string,
-    labelNames: string[] = [],
-    buckets?: number[],
-  ): client.Histogram {
-    const histogramConfig = {
-      name: name,
-      help,
-      labelNames,
-      registers: [this.register],
-      ...(buckets && { buckets }),
-    };
-
-    const histogram = new client.Histogram(histogramConfig);
-
-    this.histograms.set(name, histogram);
-    return histogram;
   }
 
   incrementCounter(

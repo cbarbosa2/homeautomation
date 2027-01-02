@@ -9,6 +9,9 @@ import {
 } from "./device-topics.ts";
 
 const READING_FRESHNESS_WINDOW = Temporal.Duration.from({ seconds: 60 });
+const CONTROL_TOPIC_BY_PATH = new Map(
+  CONTROL_TOPICS.map((topic) => [topic.path, topic]),
+);
 
 export function isFreshReading(
   recordedAt: Temporal.Instant,
@@ -43,7 +46,7 @@ export class ControlTelemetry {
   constructor(private now: Clock = systemClock) {}
 
   record(path: string, value: unknown): void {
-    const topic = CONTROL_TOPICS.find((topic) => topic.path === path);
+    const topic = CONTROL_TOPIC_BY_PATH.get(path);
     if (!topic?.control) return;
 
     if (!validControlValue(topic.control, value)) {
@@ -59,41 +62,49 @@ export class ControlTelemetry {
   }
 
   value(path: string): number | undefined {
+    return this.valueAt(path, this.now());
+  }
+
+  private valueAt(path: string, now: Temporal.Instant): number | undefined {
     const reading = this.readings.get(path);
-    const now = this.now();
     if (!reading) return undefined;
     return isFreshReading(reading.at, now) ? reading.value : undefined;
   }
 
   snapshot(): ControlSnapshot {
-    const pvInverterPower = this.value(CONTROL_PATHS.pvInverterPower);
+    const now = this.now();
+    const pvInverterPower = this.valueAt(CONTROL_PATHS.pvInverterPower, now);
     const map = (field: string) =>
       new Map(
         [L.Inside, L.Outside].flatMap((l) => {
-          const value = this.value(wallboxPath(l, field));
+          const value = this.valueAt(wallboxPath(l, field), now);
           return value === undefined ? [] : [[l, value] as const];
         }),
       );
 
     return {
       telemetryValid: CONTROL_TOPICS.every(
-        (topic) => topic.optional || this.value(topic.path) !== undefined,
+        (topic) =>
+          topic.optional || this.valueAt(topic.path, now) !== undefined,
       ),
-      gridPower: this.value(CONTROL_PATHS.gridPower),
-      batterySOC: this.value(CONTROL_PATHS.batterySOC),
-      batteryPower: this.value(CONTROL_PATHS.batteryPower),
-      batteryMinSOC: this.value(CONTROL_PATHS.batteryMinSOC),
-      batteryMaxChargePower: this.value(CONTROL_PATHS.batteryMaxChargePower),
+      gridPower: this.valueAt(CONTROL_PATHS.gridPower, now),
+      batterySOC: this.valueAt(CONTROL_PATHS.batterySOC, now),
+      batteryPower: this.valueAt(CONTROL_PATHS.batteryPower, now),
+      batteryMinSOC: this.valueAt(CONTROL_PATHS.batteryMinSOC, now),
+      batteryMaxChargePower: this.valueAt(
+        CONTROL_PATHS.batteryMaxChargePower,
+        now,
+      ),
       pvInverterPower: pvInverterPower ?? 0,
-      pvChargerPower: this.value(CONTROL_PATHS.pvChargerPower),
+      pvChargerPower: this.valueAt(CONTROL_PATHS.pvChargerPower, now),
       wallboxPower: map("Ac/Power"),
       wallboxVictronStatus: map("Status"),
       wallboxSetCurrent: map("SetCurrent"),
       wallboxStartStop: map("StartStop"),
       observedAt: new Map(
         [...this.readings]
-          .filter(([path]) => this.value(path) !== undefined)
-          .map(([path, r]) => [path, r.at]),
+          .filter(([, reading]) => isFreshReading(reading.at, now))
+          .map(([path, reading]) => [path, reading.at]),
       ),
     };
   }

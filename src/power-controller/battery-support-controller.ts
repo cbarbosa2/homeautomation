@@ -1,7 +1,7 @@
 import type { Clock } from "../app-time.ts";
 import { Temporal } from "../temporal.ts";
 import { CONTROL_PATHS as P, wallboxPath } from "../device-topics.ts";
-import { WallboxChargeMode, WallboxLocation as L } from "../globals.ts";
+import { WallboxChargeMode, type WallboxLocation as L } from "../globals.ts";
 import {
   MAX_AMPS_PER_LOCATION,
   MAX_BATTERY_DISCHARGE_POWER,
@@ -19,6 +19,7 @@ import {
   effectivePolicies,
   powerResources,
   priorityOrder,
+  targetAmpsFor,
   type InputState,
   type CalculatedTargetResults,
 } from "./dynamic-power-calculator.ts";
@@ -208,23 +209,25 @@ export class BatterySupportController {
       return;
     }
 
+    const batteryPower = state.batteryPower as number;
+    const gridPower = state.gridPower as number;
+
     for (const l of state.wallboxChargeMode.keys()) {
       if (
         !this.usesDischargeTarget(state, l) ||
         chargeModePolicy(state, l).supply !== "battery" ||
         !this.hasActiveLoad(state, l) ||
-        (state.batteryPower as number) < 0
+        batteryPower < 0
       ) {
         this.noDischargeSince.delete(l);
         continue;
       }
-      if (!this.noDischargeSince.has(l) && (state.gridPower as number) <= 1000)
-        continue;
+      if (!this.noDischargeSince.has(l) && gridPower <= 1000) continue;
       const since = this.noDischargeSince.get(l) ?? observed;
       this.noDischargeSince.set(l, since);
       if (
         Temporal.Instant.compare(observed, since.add(RESPONSE_WINDOW)) > 0 &&
-        (state.gridPower as number) > 1000
+        gridPower > 1000
       )
         this.failureStops.add(l);
     }
@@ -246,14 +249,15 @@ export class BatterySupportController {
       ...state.wallboxChargeMode,
       ...ordinaryPolicies,
     ]);
-    if (!validTelemetry(state) || signature !== this.signature) {
+    const valid = validTelemetry(state);
+    if (!valid || signature !== this.signature) {
       this.startup = undefined;
       this.response = undefined;
       this.lastObservation = undefined;
       this.allowance = 0;
       this.signature = signature;
     }
-    if (!validTelemetry(state)) return 0;
+    if (!valid) return 0;
     if (!batteryDischargeAvailable(state) || !eligible.length) return 0;
 
     const observed = this.earliestObservation(state);
@@ -263,6 +267,9 @@ export class BatterySupportController {
       Temporal.Instant.compare(observed, this.lastObservation) > 0;
     if (!fresh) return this.allowance;
     this.lastObservation = observed;
+
+    const batteryPower = state.batteryPower as number;
+    const gridPower = state.gridPower as number;
     const resources = powerResources(state);
     const dischargeTarget = eligible.some((l) =>
       this.usesDischargeTarget(state, l),
@@ -286,17 +293,9 @@ export class BatterySupportController {
     // Add measured discharge headroom to the reserved nominal current. Lower
     // actual voltage or a ramping vehicle must not shrink an unchanged command.
     const capacity = dischargeTarget
-      ? Math.max(
-          0,
-          committed +
-            (state.batteryPower as number) +
-            MAX_BATTERY_DISCHARGE_POWER,
-        )
+      ? Math.max(0, committed + batteryPower + MAX_BATTERY_DISCHARGE_POWER)
       : Infinity;
-    if (
-      dischargeTarget &&
-      (state.batteryPower as number) < -MAX_BATTERY_DISCHARGE_POWER
-    )
+    if (dischargeTarget && batteryPower < -MAX_BATTERY_DISCHARGE_POWER)
       this.allowance = Math.min(this.allowance, capacity);
 
     const demand = eligible.some(
@@ -326,7 +325,7 @@ export class BatterySupportController {
     if (
       this.startup &&
       this.isCommandConfirmed(state, this.startup.location) &&
-      (target === undefined || (state.gridPower as number) <= target)
+      (target === undefined || gridPower <= target)
     )
       this.startup = undefined;
 
@@ -339,37 +338,24 @@ export class BatterySupportController {
       if (
         responding &&
         target !== undefined &&
-        (state.gridPower as number) > target &&
-        (state.gridPower as number) <= target + this.response.increment
+        gridPower > target &&
+        gridPower <= target + this.response.increment
       )
         return this.allowance;
       // Keep the response window through low-import samples: settings may be
       // echoed before the vehicle draws its newly requested current.
       if (!responding) this.response = undefined;
     }
-    if (
-      target !== undefined &&
-      (state.gridPower as number) > target &&
-      demand
-    ) {
-      const balanced = Math.max(
-        0,
-        resources.measured + target - (state.gridPower as number),
-      );
+    if (target !== undefined && gridPower > target && demand) {
+      const balanced = Math.max(0, resources.measured + target - gridPower);
       this.allowance = Math.min(this.allowance, balanced);
       return this.allowance;
     }
-    if (
-      dischargeTarget &&
-      (state.batteryPower as number) <= -MAX_BATTERY_DISCHARGE_POWER
-    )
+    if (dischargeTarget && batteryPower <= -MAX_BATTERY_DISCHARGE_POWER)
       return this.allowance;
     if (this.startup) return this.allowance;
     // Household and Manual import cannot be corrected by starting an EV.
-    if (
-      target !== undefined &&
-      (state.gridPower as number) - resources.measured > target
-    ) {
+    if (target !== undefined && gridPower - resources.measured > target) {
       this.allowance = 0;
       return 0;
     }
@@ -388,15 +374,11 @@ export class BatterySupportController {
         (MAX_AMPS_PER_LOCATION.get(l) as number) * SYSTEM_VOLTAGE,
     );
     if (candidate === undefined) return this.allowance;
-    const location =
+    const isStarting =
       !isCharging(state.wallboxVictronStatus.get(candidate)) ||
-      (state.wallboxPower.get(candidate) ?? 0) <= 0
-        ? candidate
-        : undefined;
+      (state.wallboxPower.get(candidate) ?? 0) <= 0;
     const increment =
-      location !== undefined
-        ? WALLBOX_MIN_START_AMPS * SYSTEM_VOLTAGE
-        : SYSTEM_VOLTAGE;
+      (isStarting ? WALLBOX_MIN_START_AMPS : 1) * SYSTEM_VOLTAGE;
     // Add one amp to the reserved current, not voltage-dependent measured watts.
     const next = Math.min(
       resources.installation,
@@ -404,8 +386,8 @@ export class BatterySupportController {
       committed + increment,
     );
     if (next - committed < increment) return this.allowance;
-    if (location !== undefined) {
-      this.startup = { location, since: undefined };
+    if (isStarting) {
+      this.startup = { location: candidate, since: undefined };
     }
     this.allowance = next;
     return this.allowance;
@@ -415,9 +397,9 @@ export class BatterySupportController {
     builder: CommandBuilder,
     targets: CalculatedTargetResults,
   ): void {
+    const now = this.clock();
     for (const [l, commitment] of builder.commitments()) {
-      const target =
-        l === L.Inside ? targets.insideWallboxAmps : targets.outsideWallboxAmps;
+      const target = targetAmpsFor(targets, l);
       // Reservation and smoothing waits must not turn a positive allocation
       // into a failed attempt. Record genuine stop intent once, even if sending fails.
       if (
@@ -425,7 +407,7 @@ export class BatterySupportController {
         commitment.target === 0 &&
         this.powerStopCandidates.has(l)
       ) {
-        this.retryAfter.set(l, this.clock().add(RETRY_DELAY));
+        this.retryAfter.set(l, now.add(RETRY_DELAY));
         this.powerStopCandidates.delete(l);
       }
 
@@ -434,20 +416,21 @@ export class BatterySupportController {
         this.startup.since === undefined &&
         commitment.target > 0
       )
-        this.startup.since = this.clock();
+        this.startup.since = now;
 
-      if (this.commands.get(l)?.watts !== commitment.target) {
-        const previous = this.commands.get(l)?.watts ?? 0;
+      const previous = this.commands.get(l)?.watts;
+      if (previous !== commitment.target) {
+        const previousWatts = previous ?? 0;
         if (
           this.batteryLocations.includes(l) &&
-          previous > 0 &&
-          commitment.target > previous
+          previousWatts > 0 &&
+          commitment.target > previousWatts
         )
           this.response = {
-            since: this.clock(),
-            increment: commitment.target - previous,
+            since: now,
+            increment: commitment.target - previousWatts,
           };
-        this.commands.set(l, { watts: commitment.target, since: this.clock() });
+        this.commands.set(l, { watts: commitment.target, since: now });
       }
     }
   }

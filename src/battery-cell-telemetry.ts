@@ -4,6 +4,8 @@ import { isFreshReading } from "./control-telemetry.ts";
 import { Temporal } from "./temporal.ts";
 import { finite } from "./utils/index.ts";
 
+const BATTERY_CELL_PATH_SET = new Set(Object.values(BATTERY_CELL_PATHS));
+
 type VoltageSample = {
   voltage: number;
   packName: string | null;
@@ -18,7 +20,7 @@ export class BatteryCellTelemetry {
   constructor(private now: Clock = systemClock) {}
 
   record(path: string, value: unknown): void {
-    if (!Object.values(BATTERY_CELL_PATHS).includes(path)) return;
+    if (!BATTERY_CELL_PATH_SET.has(path)) return;
     const now = this.now();
     this.prune(now);
     if (path.endsWith("CellId")) {

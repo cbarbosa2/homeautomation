@@ -12,7 +12,17 @@ import { Temporal } from "../temporal.ts";
 import { finite, kwhToSoc } from "../utils/index.ts";
 
 const EVENING_SOC_ADJUSTMENT_TIME = NIGHT_START.add({ minutes: 1 });
+const NORMAL_RETRY_END = Temporal.PlainTime.from({ hour: 0, minute: 1 });
 const POST_MIDNIGHT_RETRY_END = NIGHT_END.subtract({ minutes: 1 });
+
+function toTargetInstant(
+  targetDate: Temporal.PlainDate,
+  plainTime: Temporal.PlainTime,
+): Temporal.Instant {
+  return targetDate
+    .toZonedDateTime({ timeZone: APP_TIME_ZONE, plainTime })
+    .toInstant();
+}
 
 function floorToMinute(instant: Temporal.Instant): Temporal.Instant {
   return instant.round({ smallestUnit: "minute", roundingMode: "floor" });
@@ -41,14 +51,12 @@ export function calculateEveningSOC(
     minTargetSoc - kwhToSoc(energyForecast - maxExpectedConsumption);
   const upper =
     maxTargetSoc - kwhToSoc(energyForecast - minExpectedConsumption);
-  return Math.max(
-    minTargetSoc,
-    Math.min(
-      Math.max(soc - 2 * timeUntilMorning(instant).total("hours"), lower),
-      upper,
-      maxTargetSoc,
-    ),
+  const minimumOvernightSoc = Math.max(
+    soc - 2 * timeUntilMorning(instant).total("hours"),
+    lower,
   );
+  const cappedTargetSoc = Math.min(minimumOvernightSoc, upper, maxTargetSoc);
+  return Math.max(minTargetSoc, cappedTargetSoc);
 }
 
 export interface FullChargeTargetStatus {
@@ -267,22 +275,12 @@ export class SetSocLimitTask {
     minute: Temporal.Instant,
     allowPostMidnightDrop = false,
   ): void {
-    const normalRetryUntil = targetDate
-      .toZonedDateTime({
-        timeZone: APP_TIME_ZONE,
-        plainTime: Temporal.PlainTime.from({ hour: 0, minute: 1 }),
-      })
-      .toInstant();
+    const normalRetryUntil = toTargetInstant(targetDate, NORMAL_RETRY_END);
     const usePostMidnightDrop =
       allowPostMidnightDrop &&
       Temporal.Instant.compare(minute, normalRetryUntil) > 0;
     const retryUntil = usePostMidnightDrop
-      ? targetDate
-          .toZonedDateTime({
-            timeZone: APP_TIME_ZONE,
-            plainTime: POST_MIDNIGHT_RETRY_END,
-          })
-          .toInstant()
+      ? toTargetInstant(targetDate, POST_MIDNIGHT_RETRY_END)
       : normalRetryUntil;
 
     this.pending = {

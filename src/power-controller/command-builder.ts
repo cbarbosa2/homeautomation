@@ -11,6 +11,7 @@ import { SYSTEM_VOLTAGE } from "../utils/index.ts";
 import {
   type CalculatedTargetResults,
   LOCATIONS,
+  targetAmpsFor,
 } from "./dynamic-power-calculator.ts";
 import {
   MAX_AMPS_PER_LOCATION,
@@ -62,19 +63,16 @@ export class CommandBuilder {
     targets: CalculatedTargetResults,
   ): PowerCommand[] {
     const desired = new Map<Device, number>();
+    const devicesToRefresh = new Set<Device>();
+
     for (const l of LOCATIONS) {
       const mode = state.wallboxChargeMode?.get(l);
       if (mode !== this.modes.get(l)) this.history.delete(l);
       if (mode !== undefined) this.modes.set(l, mode);
-      if (this.reservations.has(l)) this.refreshReservation(l, state);
-    }
-    for (const l of LOCATIONS) {
-      const target =
-        l === L.Inside ? targets.insideWallboxAmps : targets.outsideWallboxAmps;
-      if (
-        state.wallboxChargeMode?.get(l) === Mode.Manual ||
-        target === undefined
-      ) {
+      if (this.reservations.has(l)) devicesToRefresh.add(l);
+
+      const target = targetAmpsFor(targets, l);
+      if (mode === Mode.Manual || target === undefined) {
         this.history.delete(l);
         continue;
       }
@@ -88,17 +86,21 @@ export class CommandBuilder {
         Math.min(...history) * SYSTEM_VOLTAGE,
       );
       desired.set(l, amps * SYSTEM_VOLTAGE);
+      devicesToRefresh.add(l);
     }
     if (targets.batteryChargePower !== undefined) {
       desired.set(
         "battery",
         Math.max(0, Math.floor(targets.batteryChargePower)),
       );
+      devicesToRefresh.add("battery");
     }
 
     // Reserve outstanding commands, including starts which have not drawn power
     // yet. A reduction frees capacity only after fresh settings AND power agree.
-    for (const device of desired.keys()) this.refreshReservation(device, state);
+    for (const device of devicesToRefresh) {
+      this.refreshReservation(device, state);
+    }
     const reductions: PowerCommand[] = [];
     const increases: PowerCommand[] = [];
     for (const [device, wanted] of desired) {
@@ -152,17 +154,18 @@ export class CommandBuilder {
     );
     let watts = Math.min(wanted, headroom);
 
-    for (const constraint of targets.supplyConstraints ?? []) {
-      // Unrestricted requests still count against limited EVs' reservations,
-      // but are bounded themselves only by installation headroom.
-      if (targets.unrestrictedLocations?.includes(device)) continue;
-      if (!constraint.locations.includes(device)) continue;
-      const committed = constraint.locations.reduce(
-        (sum, l) =>
-          sum + (l === device ? 0 : (this.reservations.get(l)?.watts ?? 0)),
-        0,
-      );
-      watts = Math.min(watts, Math.max(0, constraint.watts - committed));
+    // Unrestricted requests still count against limited EVs' reservations,
+    // but are bounded themselves only by installation headroom.
+    if (!targets.unrestrictedLocations?.includes(device)) {
+      for (const constraint of targets.supplyConstraints ?? []) {
+        if (!constraint.locations.includes(device)) continue;
+        const committed = constraint.locations.reduce(
+          (sum, l) =>
+            sum + (l === device ? 0 : (this.reservations.get(l)?.watts ?? 0)),
+          0,
+        );
+        watts = Math.min(watts, Math.max(0, constraint.watts - committed));
+      }
     }
 
     const amps = wallboxAmps(

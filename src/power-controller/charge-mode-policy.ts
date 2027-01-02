@@ -87,11 +87,11 @@ export function chargeModePolicy(state: InputState, location: L): ModePolicy {
   const dischargeAvailable = batteryDischargeAvailable(state);
   if (soc > BATTERY_SOC_HIGH && mode !== Mode.Battery && dischargeAvailable)
     return result("battery", "full-battery");
-  if (mode === Mode.Battery)
-    return result(
-      dischargeAvailable ? "battery" : "solar",
-      dischargeAvailable ? "battery" : "discharge-floor",
-    );
+  if (mode === Mode.Battery) {
+    return dischargeAvailable
+      ? result("battery", "battery")
+      : result("solar", "discharge-floor");
+  }
   if (
     mode === Mode.Reserve &&
     night &&

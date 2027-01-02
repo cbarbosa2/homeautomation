@@ -1,6 +1,5 @@
-import { chmod, readFile, rename, writeFile } from "node:fs/promises";
+import { loadOAuthAccessToken, saveOAuthTokens } from "../oauth-tokens.ts";
 import { Temporal } from "../temporal.ts";
-import { systemClock } from "../app-time.ts";
 
 export const BMW_SOC_DESCRIPTORS = [
   "vehicle.drivetrain.electricEngine.charging.level",
@@ -11,12 +10,6 @@ export const BMW_API_BASE = "https://api-cardata.bmwgroup.com";
 
 export const BMW_TOKEN_URL = "https://customer.bmwgroup.com/gcdm/oauth/token";
 export const BMW_TOKEN_FILE = ".bmw-cardata-tokens.json";
-
-interface StoredTokens {
-  accessToken: string;
-  refreshToken: string;
-  expiresAt: string;
-}
 
 export interface VehicleSoc {
   percent: number;
@@ -39,52 +32,19 @@ export async function saveBmwTokens(response: {
   refresh_token: string;
   expires_in: number;
 }): Promise<void> {
-  if (
-    !response.access_token ||
-    !response.refresh_token ||
-    !Number.isFinite(response.expires_in)
-  ) {
-    throw new Error("BMW token response is incomplete");
-  }
-  const tokens: StoredTokens = {
-    accessToken: response.access_token,
-    refreshToken: response.refresh_token,
-    expiresAt: systemClock().add({ seconds: response.expires_in }).toString(),
-  };
-  const temp = `${BMW_TOKEN_FILE}.tmp`;
-  await writeFile(temp, JSON.stringify(tokens), { mode: 0o600 });
-  await chmod(temp, 0o600);
-  await rename(temp, BMW_TOKEN_FILE);
+  await saveOAuthTokens(response, {
+    tokenFile: BMW_TOKEN_FILE,
+    label: "BMW",
+  });
 }
 
-export async function bmwAccessToken(clientId: string): Promise<string> {
-  const tokens = JSON.parse(
-    await readFile(BMW_TOKEN_FILE, "utf8"),
-  ) as StoredTokens;
-  if (
-    Temporal.Instant.compare(
-      Temporal.Instant.from(tokens.expiresAt),
-      systemClock().add({ minutes: 5 }),
-    ) > 0
-  )
-    return tokens.accessToken;
-
-  const response = await fetch(BMW_TOKEN_URL, {
-    method: "POST",
-    headers: { "Content-Type": "application/x-www-form-urlencoded" },
-    body: new URLSearchParams({
-      grant_type: "refresh_token",
-      refresh_token: tokens.refreshToken,
-      client_id: clientId,
-    }),
-    signal: AbortSignal.timeout(30000),
+export function bmwAccessToken(clientId: string): Promise<string> {
+  return loadOAuthAccessToken({
+    tokenFile: BMW_TOKEN_FILE,
+    tokenUrl: BMW_TOKEN_URL,
+    clientId,
+    label: "BMW",
   });
-  if (!response.ok) {
-    throw new Error(`BMW token refresh failed: ${response.status}`);
-  }
-  const renewed = await response.json();
-  await saveBmwTokens(renewed);
-  return renewed.access_token;
 }
 
 export async function bmwApi(

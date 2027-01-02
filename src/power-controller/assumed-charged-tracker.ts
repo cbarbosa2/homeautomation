@@ -10,6 +10,7 @@ import { finite } from "../utils/index.ts";
 import {
   type CalculatedTargetResults,
   LOCATIONS,
+  targetAmpsFor,
 } from "./dynamic-power-calculator.ts";
 import { CommandType, type PowerCommand } from "./power-controller.ts";
 import { canCharge } from "./wallbox-policy.ts";
@@ -161,8 +162,7 @@ export class AssumedChargedTracker {
       const status = state.wallboxVictronStatus.get(l);
       const power = state.wallboxPower.get(l);
       const mode = state.wallboxChargeMode.get(l);
-      const target =
-        l === L.Inside ? targets.insideWallboxAmps : targets.outsideWallboxAmps;
+      const target = targetAmpsFor(targets, l);
       const switchType =
         l === L.Inside
           ? CommandType.InsideStartStop

@@ -95,7 +95,7 @@ class HomeAutomationApp {
 
   async start(): Promise<void> {
     try {
-      await logInfo(`
+      logInfo(`
     __  ______  __  _________   ___   __  ____________  __  ______  ______________  _   __
    / / / / __ \\/  |/  / ____/  /   | / / / /_  __/ __ \\/  |/  /   |/_  __/  _/ __ \\/ | / /
   / /_/ / / / / /|_/ / __/    / /| |/ / / / / / / / / / /|_/ / /| | / /  / // / / /  |/ / 
@@ -111,12 +111,10 @@ class HomeAutomationApp {
       await this.telemetry.subscribe(this.mqttClient);
       this.setupScheduledTasks();
 
-      await logInfo("✅ Home Automation System started successfully");
+      logInfo("✅ Home Automation System started successfully");
       this.setupGracefulShutdown();
     } catch (error) {
-      await logError(
-        `❌ Failed to start Home Automation System: ${String(error)}`,
-      );
+      logError(`❌ Failed to start Home Automation System: ${String(error)}`);
       process.exit(1);
     }
   }
@@ -204,25 +202,25 @@ class HomeAutomationApp {
   private async loadPersistedSettings(): Promise<void> {
     try {
       await restorePersistedChargeSettings(this.metrics);
-      await logInfo("💾 Persistent storage loaded successfully");
+      logInfo("💾 Persistent storage loaded successfully");
     } catch (error) {
-      await logError(`❌ Failed to load persistent storage: ${String(error)}`);
+      logError(`❌ Failed to load persistent storage: ${String(error)}`);
     }
   }
 
   private setupGracefulShutdown(): void {
     const shutdown = async () => {
-      await logInfo("🛑 Shutting down Home Automation System...");
+      logInfo("🛑 Shutting down Home Automation System...");
 
       try {
         scheduler.terminateAll();
         await this.mqttClient.disconnect();
         await this.httpServer.stop();
         await flushPersistentStorage();
-        await logInfo("✅ Shutdown complete");
+        logInfo("✅ Shutdown complete");
         process.exit(0);
       } catch (error) {
-        await logError(`❌ Error during shutdown: ${String(error)}`);
+        logError(`❌ Error during shutdown: ${String(error)}`);
         process.exit(1);
       }
     };
@@ -232,11 +230,11 @@ class HomeAutomationApp {
   }
 }
 
-process.on("SIGUSR1", async () => {
-  await logError("Received SIGUSR1 - possible manual or system stop.");
+process.on("SIGUSR1", () => {
+  logError("Received SIGUSR1 - possible manual or system stop.");
 });
-process.on("SIGUSR2", async () => {
-  await logError("Received SIGUSR2 - possible manual or system stop.");
+process.on("SIGUSR2", () => {
+  logError("Received SIGUSR2 - possible manual or system stop.");
 });
 
 installProcessErrorHandlers();

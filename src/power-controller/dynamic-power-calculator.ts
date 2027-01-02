@@ -39,6 +39,15 @@ export interface CalculatedTargetResults {
   unrestrictedLocations?: Location[];
 }
 
+export function targetAmpsFor(
+  targets: CalculatedTargetResults,
+  location: Location,
+): number | undefined {
+  return location === Location.Inside
+    ? targets.insideWallboxAmps
+    : targets.outsideWallboxAmps;
+}
+
 export interface InputState {
   telemetryValid?: boolean;
   batterySupportWatts?: number;
@@ -70,31 +79,39 @@ export function powerResources(state: InputState): PowerResources {
     0,
   );
   const valid = validTelemetry(state);
+  if (!valid) {
+    return {
+      valid,
+      automatic,
+      measured,
+      installation: 12 * SYSTEM_VOLTAGE,
+      solar: 0,
+    };
+  }
+
+  const gridPower = state.gridPower as number;
+  const batteryPower = state.batteryPower as number;
+  const pvInverterPower = state.pvInverterPower as number;
+  const pvChargerPower = state.pvChargerPower as number;
+
   return {
     valid,
     automatic,
     measured,
-    installation: valid
-      ? Math.max(
-          0,
-          MAX_GRID_AMPS * SYSTEM_VOLTAGE -
-            (state.gridPower as number) +
-            measured +
-            Math.max(0, state.batteryPower as number),
-        )
-      : 12 * SYSTEM_VOLTAGE,
-    solar: valid
-      ? Math.max(
-          0,
-          Math.min(
-            (state.pvInverterPower as number) +
-              (state.pvChargerPower as number),
-            measured +
-              (state.batteryPower as number) -
-              (state.gridPower as number),
-          ),
-        )
-      : 0,
+    installation: Math.max(
+      0,
+      MAX_GRID_AMPS * SYSTEM_VOLTAGE -
+        gridPower +
+        measured +
+        Math.max(0, batteryPower),
+    ),
+    solar: Math.max(
+      0,
+      Math.min(
+        pvInverterPower + pvChargerPower,
+        measured + batteryPower - gridPower,
+      ),
+    ),
   };
 }
 
@@ -113,18 +130,12 @@ export function effectivePolicies(
   );
   // A retry delay restricts battery support, but genuine solar remains usable.
   for (const [l, policy] of policies) {
-    if (
-      policy.supply === "battery" &&
-      state.batterySupportFailedLocations?.has(l)
-    ) {
+    if (policy.supply !== "battery") continue;
+    if (state.batterySupportFailedLocations?.has(l)) {
       policies.set(l, { supply: "stopped", reason: "no-discharge" });
-      continue;
-    }
-    if (
-      policy.supply === "battery" &&
-      state.batterySupportBlockedLocations?.has(l)
-    )
+    } else if (state.batterySupportBlockedLocations?.has(l)) {
       policies.set(l, { supply: "solar", reason: "battery-retry" });
+    }
   }
   const resources = powerResources(state);
   let remaining = resources.installation;
@@ -219,14 +230,15 @@ export function calculatePowerTargets(
   const constraints: SupplyConstraint[] = [];
   if (solarLocations.length)
     constraints.push({ locations: solarLocations, watts: resources.solar });
-  if (batteryActive)
+  if (batteryActive) {
     constraints.push({ locations: resources.automatic, watts: support });
-  // Include outstanding consumption of other sources when reserving limited supply.
-  if (!batteryActive && solarLocations.length)
+  } else if (solarLocations.length) {
+    // Include outstanding consumption of other sources when reserving limited supply.
     constraints.push({
       locations: resources.automatic,
       watts: resources.solar,
     });
+  }
   const batteryAvailable = resources.valid
     ? Math.max(
         0,

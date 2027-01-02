@@ -54,14 +54,28 @@ function stripTemplateMarkers(
     .replaceAll(keepMarkers, "");
 }
 
+function escapeHtml(value: string): string {
+  return value
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;")
+    .replaceAll("'", "&#39;");
+}
+
+function noStoreJson(data: unknown, status?: number): Response {
+  const init: ResponseInit = { headers: { "Cache-Control": "no-store" } };
+  if (status !== undefined) init.status = status;
+  return Response.json(data, init);
+}
+
 export class HttpServer {
   private server: Server | null = null;
-  private metrics: PrometheusMetrics;
   private readonly buildTimestamp: string;
   private readonly controlPath: string | undefined;
 
   constructor(
-    metrics: PrometheusMetrics,
+    private readonly metrics: PrometheusMetrics,
     private readonly readDischargeStatus: () => BatteryDischargeStatus,
     private readonly readForecastDisplay:
       | ((at: Temporal.Instant) => ForecastDisplay)
@@ -76,7 +90,6 @@ export class HttpServer {
       setEnabled: async () => ({ enabled: false, active: false }),
     },
   ) {
-    this.metrics = metrics;
     this.buildTimestamp = this.readBuildTimestamp();
     this.controlPath = parseControlPath(controlPath);
   }
@@ -189,16 +202,13 @@ export class HttpServer {
     }
 
     if (pathname === "/api/battery" && method === "GET") {
-      return Response.json(
-        {
-          soc: this.telemetry.value(CONTROL_PATHS.batterySOC) ?? null,
-          minSoc: this.telemetry.value(CONTROL_PATHS.batteryMinSOC) ?? null,
-          discharge: this.readDischargeStatus(),
-          targetFullCharge: this.fullChargeTarget.getStatus(),
-          ...this.telemetry.cellHistory(),
-        },
-        { headers: { "Cache-Control": "no-store" } },
-      );
+      return noStoreJson({
+        soc: this.telemetry.value(CONTROL_PATHS.batterySOC) ?? null,
+        minSoc: this.telemetry.value(CONTROL_PATHS.batteryMinSOC) ?? null,
+        discharge: this.readDischargeStatus(),
+        targetFullCharge: this.fullChargeTarget.getStatus(),
+        ...this.telemetry.cellHistory(),
+      });
     }
 
     if (pathname === "/api/solar-forecasts" && method === "GET") {
@@ -220,14 +230,13 @@ export class HttpServer {
 
     if (pathname === "/api/tesla-soc" && method === "GET") {
       const value = getTeslaSoc();
-      return Response.json(
+      return noStoreJson(
         value
           ? {
               percent: value.percent,
               observedAt: value.observedAt.toString(),
             }
           : null,
-        { headers: { "Cache-Control": "no-store" } },
       );
     }
 
@@ -240,13 +249,10 @@ export class HttpServer {
         status: this.telemetry.value(wallboxPath(location, "Status")) ?? null,
       });
 
-      return Response.json(
-        {
-          Inside: status(WallboxLocation.Inside),
-          Outside: status(WallboxLocation.Outside),
-        },
-        { headers: { "Cache-Control": "no-store" } },
-      );
+      return noStoreJson({
+        Inside: status(WallboxLocation.Inside),
+        Outside: status(WallboxLocation.Outside),
+      });
     }
 
     if (pathname === "/api/wallbox-charge-mode" && method === "GET") {
@@ -340,14 +346,6 @@ export class HttpServer {
   }
 
   private handleTeslaCallback(url: URL): Response {
-    const escapeHtml = (value: string) =>
-      value
-        .replaceAll("&", "&amp;")
-        .replaceAll("<", "&lt;")
-        .replaceAll(">", "&gt;")
-        .replaceAll('"', "&quot;")
-        .replaceAll("'", "&#39;");
-
     const error = url.searchParams.get("error");
     const errorDescription = url.searchParams.get("error_description");
     const code = url.searchParams.get("code");
@@ -457,20 +455,17 @@ export class HttpServer {
       })),
     };
 
-    return Response.json(
-      {
-        timeZone: APP_TIME_ZONE,
-        updatedAt: {
-          forecastSolar: display.updatedAt.forecastSolar?.toString() ?? null,
-          victron: display.updatedAt.victron?.toString() ?? null,
-        },
-        days: display.days.map((day) => ({
-          ...day,
-          date: day.date.toString(),
-        })),
+    return noStoreJson({
+      timeZone: APP_TIME_ZONE,
+      updatedAt: {
+        forecastSolar: display.updatedAt.forecastSolar?.toString() ?? null,
+        victron: display.updatedAt.victron?.toString() ?? null,
       },
-      { headers: { "Cache-Control": "no-store" } },
-    );
+      days: display.days.map((day) => ({
+        ...day,
+        date: day.date.toString(),
+      })),
+    });
   }
 
   private handleGetTasks(): Response {
@@ -512,17 +507,14 @@ export class HttpServer {
     const outside =
       globals.wallboxChargeMode.get(WallboxLocation.Outside) ??
       WallboxChargeMode.Sun;
-    return Response.json(
-      {
-        Inside: inside,
-        Outside: outside,
-        preferredLocation:
-          globals.preferredWallboxLocation === WallboxLocation.Outside
-            ? "Outside"
-            : "Inside",
-      },
-      { headers: { "Cache-Control": "no-store" } },
-    );
+    return noStoreJson({
+      Inside: inside,
+      Outside: outside,
+      preferredLocation:
+        globals.preferredWallboxLocation === WallboxLocation.Outside
+          ? "Outside"
+          : "Inside",
+    });
   }
 
   private async handleSetWallboxChargeMode(
@@ -562,22 +554,16 @@ export class HttpServer {
     try {
       const body = await request.json();
       if (typeof body?.enabled !== "boolean") {
-        return Response.json(
+        return noStoreJson(
           { success: false, error: "Invalid enabled value" },
-          { status: 400, headers: { "Cache-Control": "no-store" } },
+          400,
         );
       }
 
       const status = await this.fullChargeTarget.setEnabled(body.enabled);
-      return Response.json(
-        { success: true, ...status },
-        { headers: { "Cache-Control": "no-store" } },
-      );
+      return noStoreJson({ success: true, ...status });
     } catch (error) {
-      return Response.json(
-        { success: false, error: String(error) },
-        { status: 500, headers: { "Cache-Control": "no-store" } },
-      );
+      return noStoreJson({ success: false, error: String(error) }, 500);
     }
   }
 }

@@ -25,10 +25,10 @@ export class MqttClient {
     this.metrics = metrics;
   }
 
-  async connect(): Promise<void> {
+  connect(): Promise<void> {
     logInfo(`🔌 Connecting to MQTT broker: ${MQTT_BROKER_URL}`);
 
-    return await new Promise((resolve, reject) => {
+    return new Promise((resolve, reject) => {
       const client = mqtt.connect(MQTT_BROKER_URL, {
         clientId: MQTT_CLIENT_ID,
         username: MQTT_USERNAME,
@@ -72,17 +72,17 @@ export class MqttClient {
     });
   }
 
-  async disconnect(): Promise<void> {
+  disconnect(): Promise<void> {
     const client = this.client;
-    if (client && this.isConnected) {
-      return await new Promise((resolve) => {
-        client.end(false, {}, () => {
-          logInfo("📤 Disconnected from MQTT broker");
-          this.isConnected = false;
-          resolve();
-        });
+    if (!client || !this.isConnected) return Promise.resolve();
+
+    return new Promise((resolve) => {
+      client.end(false, {}, () => {
+        logInfo("📤 Disconnected from MQTT broker");
+        this.isConnected = false;
+        resolve();
       });
-    }
+    });
   }
 
   private requireConnectedClient(): MqttClientType {
@@ -93,10 +93,10 @@ export class MqttClient {
     return client;
   }
 
-  async subscribe(topic: string): Promise<void> {
+  subscribe(topic: string): Promise<void> {
     const client = this.requireConnectedClient();
 
-    return await new Promise((resolve, reject) => {
+    return new Promise((resolve, reject) => {
       client.subscribe(topic, (error) => {
         if (error) {
           logError(`❌ Failed to subscribe to ${topic}:`, error);
@@ -109,7 +109,7 @@ export class MqttClient {
     });
   }
 
-  async publish(
+  publish(
     topic: string,
     message: string,
     retain = false,
@@ -117,7 +117,7 @@ export class MqttClient {
   ): Promise<void> {
     const client = this.requireConnectedClient();
 
-    return await new Promise((resolve, reject) => {
+    return new Promise((resolve, reject) => {
       client.publish(topic, message, { retain }, (error) => {
         if (error) {
           logError(`❌ Failed to publish to ${topic}:`, error);
@@ -179,11 +179,7 @@ export class MqttClient {
     await this.publish(topic, message, retain);
   }
 
-  /**
-   * Add a handler for a specific topic or topic pattern
-   * @param topicPattern - Topic string or pattern with wildcards (+ for single level, # for multi-level)
-   * @param handler - Function to handle messages for this topic
-   */
+  /** Supports MQTT wildcards: + (single level) and # (multi-level). */
   addTopicHandler(
     topicPattern: string,
     handler: (topic: string, data: unknown) => void,
@@ -192,23 +188,6 @@ export class MqttClient {
     logInfo(`📋 Added handler for topic pattern: ${topicPattern}`);
   }
 
-  /**
-   * Remove a handler for a specific topic pattern
-   * @param topicPattern - Topic pattern to remove handler for
-   */
-  removeTopicHandler(topicPattern: string): boolean {
-    const removed = this.topicHandlers.delete(topicPattern);
-    if (removed) {
-      logInfo(`🗑️ Removed handler for topic pattern: ${topicPattern}`);
-    }
-    return removed;
-  }
-
-  /**
-   * Subscribe to a topic and add a handler in one call
-   * @param topic - Topic to subscribe to
-   * @param handler - Handler function
-   */
   async subscribeWithHandler(
     topic: string,
     handler: (topic: string, data: unknown) => void,
@@ -217,15 +196,8 @@ export class MqttClient {
     await this.subscribe(topic);
   }
 
-  /**
-   * Check if a topic pattern matches an actual topic
-   * Supports MQTT wildcards: + (single level) and # (multi-level)
-   */
   private matchesTopic(pattern: string, topic: string): boolean {
-    // Convert MQTT wildcards to regex
-    const regexPattern = pattern
-      .replace(/\+/g, "[^/]+") // + matches any single level
-      .replace(/#/g, ".*"); // # matches any number of levels
+    const regexPattern = pattern.replace(/\+/g, "[^/]+").replace(/#/g, ".*");
 
     const regex = new RegExp(`^${regexPattern}$`);
     return regex.test(topic);
