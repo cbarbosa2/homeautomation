@@ -8,6 +8,18 @@ import {
   validControlValue,
 } from "./device-topics.ts";
 
+const READING_FRESHNESS_WINDOW = Temporal.Duration.from({ seconds: 60 });
+
+export function isFreshReading(
+  recordedAt: Temporal.Instant,
+  now: Temporal.Instant,
+): boolean {
+  return (
+    Temporal.Instant.compare(now, recordedAt) >= 0 &&
+    Temporal.Instant.compare(now, recordedAt.add(READING_FRESHNESS_WINDOW)) <= 0
+  );
+}
+
 export interface ControlSnapshot {
   gridPower: number | undefined;
   batterySOC: number | undefined;
@@ -49,11 +61,8 @@ export class ControlTelemetry {
   value(path: string): number | undefined {
     const reading = this.readings.get(path);
     const now = this.now();
-    return reading &&
-      Temporal.Instant.compare(now, reading.at) >= 0 &&
-      Temporal.Instant.compare(now, reading.at.add({ seconds: 60 })) <= 0
-      ? reading.value
-      : undefined;
+    if (!reading) return undefined;
+    return isFreshReading(reading.at, now) ? reading.value : undefined;
   }
 
   snapshot(): ControlSnapshot {

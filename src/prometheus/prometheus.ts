@@ -20,7 +20,6 @@ export class PrometheusMetrics {
       prefix: "",
     });
 
-    // Create all counters using the METRICS.COUNTERS structure
     Object.values(METRICS.COUNTERS).forEach((counter) => {
       this.createCounter(
         counter.name,
@@ -29,7 +28,6 @@ export class PrometheusMetrics {
       );
     });
 
-    // Create all gauges using the METRICS.GAUGES structure
     Object.values(METRICS.GAUGES).forEach((gauge) => {
       this.createGauge(
         gauge.name,
@@ -37,15 +35,6 @@ export class PrometheusMetrics {
         "labels" in gauge ? [...gauge.labels] : [],
       );
     });
-
-    // Create all histograms using the METRICS.HISTOGRAMS structure
-    // Object.values(METRICS.HISTOGRAMS).forEach((histogram) => {
-    //   this.createHistogram(
-    //     histogram.name,
-    //     histogram.description,
-    //     "labels" in histogram ? [...(histogram.labels as string[])] : []
-    //   );
-    // });
   }
 
   getRegister(): client.Registry {
@@ -110,14 +99,15 @@ export class PrometheusMetrics {
   ): void {
     const counterInfo = METRICS.COUNTERS[counterKey];
     const counter = this.counters.get(counterInfo.name);
-    if (counter) {
-      if (labels) {
-        counter.inc(labels);
-      } else {
-        counter.inc();
-      }
-    } else {
+    if (!counter) {
       logWarn(`Counter '${counterInfo.name}' not found`);
+      return;
+    }
+
+    if (labels) {
+      counter.inc(labels);
+    } else {
+      counter.inc();
     }
   }
 
@@ -131,45 +121,17 @@ export class PrometheusMetrics {
     labels?: Record<string, string | number>,
   ): void {
     const gauge = this.gauges.get(gaugeInfo.name);
-    if (gauge) {
-      if (labels) {
-        gauge.set(labels, value);
-      } else {
-        gauge.set(value);
-      }
-    } else {
+    if (!gauge) {
       logWarn(`Gauge '${gaugeInfo.name}' not found`);
+      return;
+    }
+
+    if (labels) {
+      gauge.set(labels, value);
+    } else {
+      gauge.set(value);
     }
   }
-
-  // observeHistogram(
-  //   histogramKey: keyof typeof METRICS.HISTOGRAMS,
-  //   value: number,
-  //   labels?: Record<string, string | number>
-  // ): void {
-  //   const histogramInfo = METRICS.HISTOGRAMS[histogramKey]!;
-  //   const histogram = this.histograms.get(histogramInfo.name);
-  //   if (histogram) {
-  //     if (labels) {
-  //       histogram.observe(labels, value);
-  //     } else {
-  //       histogram.observe(value);
-  //     }
-  //   } else {
-  //     console.warn(`Histogram '${histogramInfo.name}' not found`);
-  //   }
-  // }
-
-  // startTimer(histogramKey: keyof typeof METRICS.HISTOGRAMS): () => void {
-  //   const histogramInfo = METRICS.HISTOGRAMS[histogramKey]!;
-  //   const histogram = this.histograms.get(histogramInfo.name);
-  //   if (histogram) {
-  //     return histogram.startTimer();
-  //   } else {
-  //     console.warn(`Histogram '${histogramInfo.name}' not found`);
-  //     return () => {};
-  //   }
-  // }
 
   recordMqttConnection(connected: boolean): void {
     this.setGauge(METRICS.GAUGES.MQTT_CONNECTION_STATUS, connected ? 1 : 0);

@@ -23,6 +23,37 @@ import { APP_TIME_ZONE, appTime, systemClock } from "./app-time.ts";
 import type { BatteryDischargeStatus } from "./power-controller/battery-support-controller.ts";
 import type { FullChargeTargetStatus } from "./tasks/set-soc-limit-task.ts";
 
+const STATIC_ASSETS: ReadonlySet<string> = new Set([
+  "/favicon.png",
+  "/apple-touch-icon.png",
+  "/icon-192.png",
+  "/icon-512.png",
+  "/site.webmanifest",
+]);
+
+function stripTemplateMarkers(
+  html: string,
+  removeTag: string,
+  keepTag: string,
+): string {
+  const removeHtml = new RegExp(
+    `<!-- ${removeTag}_START -->[\\s\\S]*?<!-- ${removeTag}_END -->`,
+    "g",
+  );
+  const removeCss = new RegExp(
+    `\\/\\* ${removeTag}_START \\*\\/[\\s\\S]*?\\/\\* ${removeTag}_END \\*\\/`,
+    "g",
+  );
+  const keepMarkers = new RegExp(
+    `<!-- ${keepTag}_START -->|<!-- ${keepTag}_END -->|\\/\\* ${keepTag}_START \\*\\/|\\/\\* ${keepTag}_END \\*\\/`,
+    "g",
+  );
+  return html
+    .replaceAll(removeHtml, "")
+    .replaceAll(removeCss, "")
+    .replaceAll(keepMarkers, "");
+}
+
 export class HttpServer {
   private server: Server | null = null;
   private metrics: PrometheusMetrics;
@@ -59,200 +90,12 @@ export class HttpServer {
   }
 
   async start(port = HTTP_PORT): Promise<number> {
-    const handler = async (request: Request): Promise<Response> => {
-      const url = new URL(request.url);
-
-      if (
-        (request.method === "GET" || request.method === "HEAD") &&
-        [
-          "/favicon.png",
-          "/apple-touch-icon.png",
-          "/icon-192.png",
-          "/icon-512.png",
-          "/site.webmanifest",
-        ].includes(url.pathname)
-      ) {
-        try {
-          const asset = await readFile(`./static${url.pathname}`);
-          return new Response(request.method === "HEAD" ? null : asset, {
-            headers: {
-              "Content-Type": url.pathname.endsWith(".webmanifest")
-                ? "application/manifest+json"
-                : "image/png",
-              "Cache-Control": "public, max-age=3600",
-            },
-          });
-        } catch (error) {
-          logError(`Failed to read dashboard asset: ${String(error)}`);
-          return new Response("Asset not found", { status: 404 });
-        }
-      }
-
-      if (
-        (request.method === "GET" || request.method === "HEAD") &&
-        url.pathname === "/.well-known/appspecific/com.tesla.3p.public-key.pem"
-      ) {
-        return await this.handleTeslaPublicKey(request.method);
-      }
-
-      // Metrics endpoint
-      if (url.pathname === "/metrics") {
-        return await this.handleMetrics();
-      }
-
-      // Health check endpoint
-      if (url.pathname === "/health") {
-        return this.handleHealth();
-      }
-
-      // Task dashboard
-      if (url.pathname === "/" && request.method === "GET") {
-        return await this.handleTaskDashboard({
-          controlsEnabled: this.controlPath === undefined,
-          controlPrefix: "",
-        });
-      }
-
-      const controlSubpath = this.matchControlSubpath(url.pathname);
-      if (controlSubpath !== null) {
-        const controlPrefix = `/${this.controlPath}`;
-        if (controlSubpath === "/" && request.method === "GET") {
-          return await this.handleTaskDashboard({
-            controlsEnabled: true,
-            controlPrefix,
-          });
-        }
-        if (
-          controlSubpath === "/site.webmanifest" &&
-          (request.method === "GET" || request.method === "HEAD")
-        ) {
-          return await this.handleControlManifest(
-            request.method,
-            controlPrefix,
-          );
-        }
-        if (
-          controlSubpath === "/api/wallbox-charge-mode" &&
-          request.method === "POST"
-        ) {
-          return await this.handleSetWallboxChargeMode(request);
-        }
-        if (
-          controlSubpath === "/api/battery-full-charge" &&
-          request.method === "POST"
-        ) {
-          return await this.handleSetBatteryFullCharge(request);
-        }
-        if (controlSubpath === "/api/trigger" && request.method === "POST") {
-          return await this.handleTriggerTask(request);
-        }
-        return new Response("Not Found", { status: 404 });
-      }
-
-      // Task API endpoints
-      if (url.pathname === "/api/tasks") {
-        return this.handleGetTasks();
-      }
-
-      if (url.pathname === "/api/battery" && request.method === "GET") {
-        return Response.json(
-          {
-            soc: this.telemetry.value(CONTROL_PATHS.batterySOC) ?? null,
-            minSoc: this.telemetry.value(CONTROL_PATHS.batteryMinSOC) ?? null,
-            discharge: this.readDischargeStatus(),
-            targetFullCharge: this.fullChargeTarget.getStatus(),
-            ...this.telemetry.cellHistory(),
-          },
-          { headers: { "Cache-Control": "no-store" } },
-        );
-      }
-
-      if (
-        this.controlPath === undefined &&
-        url.pathname === "/api/battery-full-charge" &&
-        request.method === "POST"
-      ) {
-        return await this.handleSetBatteryFullCharge(request);
-      }
-
-      if (url.pathname === "/api/solar-forecasts" && request.method === "GET") {
-        return this.handleGetSolarForecasts();
-      }
-
-      if (url.pathname === "/api/bmw-soc" && request.method === "GET") {
-        const value = getVehicleSoc();
-        return Response.json(
-          value
-            ? {
-                percent: value.percent,
-                observedAt: value.observedAt.toString(),
-                source: value.source,
-              }
-            : null,
-        );
-      }
-
-      if (url.pathname === "/api/tesla-soc" && request.method === "GET") {
-        const value = getTeslaSoc();
-        return Response.json(
-          value
-            ? {
-                percent: value.percent,
-                observedAt: value.observedAt.toString(),
-              }
-            : null,
-          { headers: { "Cache-Control": "no-store" } },
-        );
-      }
-
-      if (url.pathname === "/api/tesla/callback" && request.method === "GET") {
-        return this.handleTeslaCallback(url);
-      }
-
-      if (
-        this.controlPath === undefined &&
-        url.pathname === "/api/trigger" &&
-        request.method === "POST"
-      ) {
-        return await this.handleTriggerTask(request);
-      }
-
-      if (url.pathname === "/api/wallbox-status" && request.method === "GET") {
-        const status = (location: WallboxLocation) => ({
-          status: this.telemetry.value(wallboxPath(location, "Status")) ?? null,
-        });
-
-        return Response.json(
-          {
-            Inside: status(WallboxLocation.Inside),
-            Outside: status(WallboxLocation.Outside),
-          },
-          { headers: { "Cache-Control": "no-store" } },
-        );
-      }
-
-      // Wallbox charge mode API endpoints
-      if (
-        url.pathname === "/api/wallbox-charge-mode" &&
-        request.method === "GET"
-      ) {
-        return this.handleGetWallboxChargeMode();
-      }
-      if (
-        this.controlPath === undefined &&
-        url.pathname === "/api/wallbox-charge-mode" &&
-        request.method === "POST"
-      ) {
-        return await this.handleSetWallboxChargeMode(request);
-      }
-
-      return new Response("Not Found", { status: 404 });
-    };
-
     logInfo(`🌐 HTTP server starting on port ${port}`);
     await new Promise<void>((resolve, reject) => {
       const server = createServer(
-        getRequestListener(handler, { overrideGlobalObjects: false }),
+        getRequestListener((request) => this.handleRequest(request), {
+          overrideGlobalObjects: false,
+        }),
       );
       this.server = server;
       const onError = (error: Error) => {
@@ -278,6 +121,175 @@ export class HttpServer {
       logInfo("🔒 Dashboard controls gated behind configured CONTROL_PATH");
     }
     return address.port;
+  }
+
+  private async handleRequest(request: Request): Promise<Response> {
+    const url = new URL(request.url);
+    const { pathname } = url;
+    const { method } = request;
+
+    if (
+      (method === "GET" || method === "HEAD") &&
+      STATIC_ASSETS.has(pathname)
+    ) {
+      return await this.handleStaticAsset(pathname, method);
+    }
+
+    if (
+      (method === "GET" || method === "HEAD") &&
+      pathname === "/.well-known/appspecific/com.tesla.3p.public-key.pem"
+    ) {
+      return await this.handleTeslaPublicKey(method);
+    }
+
+    if (pathname === "/metrics") {
+      return await this.handleMetrics();
+    }
+
+    if (pathname === "/health") {
+      return this.handleHealth();
+    }
+
+    if (pathname === "/" && method === "GET") {
+      return await this.handleTaskDashboard({
+        controlsEnabled: this.controlPath === undefined,
+        controlPrefix: "",
+      });
+    }
+
+    const controlSubpath = this.matchControlSubpath(pathname);
+    if (controlSubpath !== null) {
+      const controlPrefix = `/${this.controlPath}`;
+      if (controlSubpath === "/" && method === "GET") {
+        return await this.handleTaskDashboard({
+          controlsEnabled: true,
+          controlPrefix,
+        });
+      }
+      if (
+        controlSubpath === "/site.webmanifest" &&
+        (method === "GET" || method === "HEAD")
+      ) {
+        return await this.handleControlManifest(method, controlPrefix);
+      }
+      if (method === "POST") {
+        const response = this.handleControlPost(controlSubpath, request);
+        if (response !== null) return await response;
+      }
+      return new Response("Not Found", { status: 404 });
+    }
+
+    if (this.controlPath === undefined && method === "POST") {
+      const response = this.handleControlPost(pathname, request);
+      if (response !== null) return await response;
+    }
+
+    if (pathname === "/api/tasks") {
+      return this.handleGetTasks();
+    }
+
+    if (pathname === "/api/battery" && method === "GET") {
+      return Response.json(
+        {
+          soc: this.telemetry.value(CONTROL_PATHS.batterySOC) ?? null,
+          minSoc: this.telemetry.value(CONTROL_PATHS.batteryMinSOC) ?? null,
+          discharge: this.readDischargeStatus(),
+          targetFullCharge: this.fullChargeTarget.getStatus(),
+          ...this.telemetry.cellHistory(),
+        },
+        { headers: { "Cache-Control": "no-store" } },
+      );
+    }
+
+    if (pathname === "/api/solar-forecasts" && method === "GET") {
+      return this.handleGetSolarForecasts();
+    }
+
+    if (pathname === "/api/bmw-soc" && method === "GET") {
+      const value = getVehicleSoc();
+      return Response.json(
+        value
+          ? {
+              percent: value.percent,
+              observedAt: value.observedAt.toString(),
+              source: value.source,
+            }
+          : null,
+      );
+    }
+
+    if (pathname === "/api/tesla-soc" && method === "GET") {
+      const value = getTeslaSoc();
+      return Response.json(
+        value
+          ? {
+              percent: value.percent,
+              observedAt: value.observedAt.toString(),
+            }
+          : null,
+        { headers: { "Cache-Control": "no-store" } },
+      );
+    }
+
+    if (pathname === "/api/tesla/callback" && method === "GET") {
+      return this.handleTeslaCallback(url);
+    }
+
+    if (pathname === "/api/wallbox-status" && method === "GET") {
+      const status = (location: WallboxLocation) => ({
+        status: this.telemetry.value(wallboxPath(location, "Status")) ?? null,
+      });
+
+      return Response.json(
+        {
+          Inside: status(WallboxLocation.Inside),
+          Outside: status(WallboxLocation.Outside),
+        },
+        { headers: { "Cache-Control": "no-store" } },
+      );
+    }
+
+    if (pathname === "/api/wallbox-charge-mode" && method === "GET") {
+      return this.handleGetWallboxChargeMode();
+    }
+
+    return new Response("Not Found", { status: 404 });
+  }
+
+  private handleControlPost(
+    pathname: string,
+    request: Request,
+  ): Promise<Response> | null {
+    switch (pathname) {
+      case "/api/wallbox-charge-mode":
+        return this.handleSetWallboxChargeMode(request);
+      case "/api/battery-full-charge":
+        return this.handleSetBatteryFullCharge(request);
+      case "/api/trigger":
+        return this.handleTriggerTask(request);
+      default:
+        return null;
+    }
+  }
+
+  private async handleStaticAsset(
+    pathname: string,
+    method: string,
+  ): Promise<Response> {
+    try {
+      const asset = await readFile(`./static${pathname}`);
+      return new Response(method === "HEAD" ? null : asset, {
+        headers: {
+          "Content-Type": pathname.endsWith(".webmanifest")
+            ? "application/manifest+json"
+            : "image/png",
+          "Cache-Control": "public, max-age=3600",
+        },
+      });
+    } catch (error) {
+      logError(`Failed to read dashboard asset: ${String(error)}`);
+      return new Response("Asset not found", { status: 404 });
+    }
   }
 
   async stop(): Promise<void> {
@@ -405,35 +417,10 @@ export class HttpServer {
   }): Promise<Response> {
     try {
       let html = await readFile("./static/index.html", "utf8");
-      if (options.controlsEnabled) {
-        html = html
-          .replaceAll(
-            /<!-- READONLY_ONLY_START -->[\s\S]*?<!-- READONLY_ONLY_END -->/g,
-            "",
-          )
-          .replaceAll(
-            /\/\* READONLY_ONLY_START \*\/[\s\S]*?\/\* READONLY_ONLY_END \*\//g,
-            "",
-          )
-          .replaceAll(
-            /<!-- CONTROL_ONLY_START -->|<!-- CONTROL_ONLY_END -->|\/\* CONTROL_ONLY_START \*\/|\/\* CONTROL_ONLY_END \*\//g,
-            "",
-          );
-      } else {
-        html = html
-          .replaceAll(
-            /<!-- CONTROL_ONLY_START -->[\s\S]*?<!-- CONTROL_ONLY_END -->/g,
-            "",
-          )
-          .replaceAll(
-            /\/\* CONTROL_ONLY_START \*\/[\s\S]*?\/\* CONTROL_ONLY_END \*\//g,
-            "",
-          )
-          .replaceAll(
-            /<!-- READONLY_ONLY_START -->|<!-- READONLY_ONLY_END -->|\/\* READONLY_ONLY_START \*\/|\/\* READONLY_ONLY_END \*\//g,
-            "",
-          );
-      }
+      const [removeTag, keepTag] = options.controlsEnabled
+        ? ["READONLY_ONLY", "CONTROL_ONLY"]
+        : ["CONTROL_ONLY", "READONLY_ONLY"];
+      html = stripTemplateMarkers(html, removeTag, keepTag);
 
       html = html
         .replace("__BUILD_TIMESTAMP__", this.buildTimestamp)
@@ -493,9 +480,7 @@ export class HttpServer {
       type: task.type,
       schedule: task.schedule,
     }));
-    return new Response(JSON.stringify(taskData), {
-      headers: { "Content-Type": "application/json" },
-    });
+    return Response.json(taskData);
   }
 
   private async handleTriggerTask(request: Request): Promise<Response> {
@@ -503,20 +488,18 @@ export class HttpServer {
       const body = await request.json();
       const taskName = body.taskName;
       if (!taskName) {
-        return new Response(
-          JSON.stringify({ success: false, error: "Missing taskName" }),
-          { status: 400, headers: { "Content-Type": "application/json" } },
+        return Response.json(
+          { success: false, error: "Missing taskName" },
+          { status: 400 },
         );
       }
 
       const success = await scheduler.triggerTask(taskName);
-      return new Response(JSON.stringify({ success }), {
-        headers: { "Content-Type": "application/json" },
-      });
+      return Response.json({ success });
     } catch (error) {
-      return new Response(
-        JSON.stringify({ success: false, error: String(error) }),
-        { status: 500, headers: { "Content-Type": "application/json" } },
+      return Response.json(
+        { success: false, error: String(error) },
+        { status: 500 },
       );
     }
   }
@@ -556,24 +539,19 @@ export class HttpServer {
         location === undefined ||
         !Object.values(WallboxChargeMode).includes(value)
       ) {
-        return new Response(
-          JSON.stringify({
-            success: false,
-            error: "Invalid location or value",
-          }),
-          { status: 400, headers: { "Content-Type": "application/json" } },
+        return Response.json(
+          { success: false, error: "Invalid location or value" },
+          { status: 400 },
         );
       }
 
       await setChargeMode(this.metrics, location, value);
 
-      return new Response(JSON.stringify({ success: true }), {
-        headers: { "Content-Type": "application/json" },
-      });
+      return Response.json({ success: true });
     } catch (error) {
-      return new Response(
-        JSON.stringify({ success: false, error: String(error) }),
-        { status: 500, headers: { "Content-Type": "application/json" } },
+      return Response.json(
+        { success: false, error: String(error) },
+        { status: 500 },
       );
     }
   }

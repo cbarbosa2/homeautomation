@@ -1,5 +1,6 @@
 import { BATTERY_CELL_PATHS } from "./device-topics.ts";
 import { type Clock, systemClock } from "./app-time.ts";
+import { isFreshReading } from "./control-telemetry.ts";
 import { Temporal } from "./temporal.ts";
 import { finite } from "./utils/index.ts";
 
@@ -37,12 +38,7 @@ export class BatteryCellTelemetry {
         ? BATTERY_CELL_PATHS.minVoltagePackName
         : BATTERY_CELL_PATHS.maxVoltagePackName,
     );
-    const packName =
-      pack &&
-      Temporal.Instant.compare(now, pack.at) >= 0 &&
-      Temporal.Instant.compare(now, pack.at.add({ seconds: 60 })) <= 0
-        ? pack.value
-        : null;
+    const packName = pack && isFreshReading(pack.at, now) ? pack.value : null;
     const samples = isMinimum ? this.minimums : this.maximums;
     samples.push({ voltage: value, packName, at: now });
   }
@@ -70,14 +66,18 @@ export class BatteryCellTelemetry {
     let result: VoltageSample | null = null;
     for (const sample of samples) {
       if (Temporal.Instant.compare(sample.at, now) > 0) continue;
-      if (
-        result === null ||
-        (minimum
-          ? sample.voltage < result.voltage
-          : sample.voltage > result.voltage) ||
-        (sample.voltage === result.voltage &&
-          Temporal.Instant.compare(sample.at, result.at) >= 0)
-      ) {
+      if (result === null) {
+        result = sample;
+        continue;
+      }
+
+      const isMoreExtreme = minimum
+        ? sample.voltage < result.voltage
+        : sample.voltage > result.voltage;
+      const isNewerTie =
+        sample.voltage === result.voltage &&
+        Temporal.Instant.compare(sample.at, result.at) >= 0;
+      if (isMoreExtreme || isNewerTie) {
         result = sample;
       }
     }

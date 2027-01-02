@@ -1,6 +1,7 @@
 import { isNight, NIGHT_END } from "../app-time.ts";
 import { WallboxChargeMode as Mode, WallboxLocation as L } from "../globals.ts";
 import { finite } from "../utils/index.ts";
+import { BATTERY_SOC_HIGH } from "./power-constants.ts";
 import { canCharge } from "./wallbox-policy.ts";
 import type { InputState } from "./dynamic-power-calculator.ts";
 
@@ -43,6 +44,14 @@ export function batteryDischargeAvailable(state: InputState): boolean {
   );
 }
 
+function remainingNightHours(state: InputState): number {
+  let remaining = state.remainingNight ?? state.timeOfDay.until(NIGHT_END);
+  if (remaining.sign < 0) {
+    remaining = remaining.add({ hours: 24 });
+  }
+  return Math.ceil(remaining.total("hours"));
+}
+
 /** Resolve preference and eligibility independently of available watts. */
 export function chargeModePolicy(state: InputState, location: L): ModePolicy {
   const mode = state.wallboxChargeMode.get(location) ?? Mode.Sun;
@@ -76,20 +85,18 @@ export function chargeModePolicy(state: InputState, location: L): ModePolicy {
   )
     return result("stopped", "charging-below-minimum");
   const dischargeAvailable = batteryDischargeAvailable(state);
-  if (soc > 95 && mode !== Mode.Battery && dischargeAvailable)
+  if (soc > BATTERY_SOC_HIGH && mode !== Mode.Battery && dischargeAvailable)
     return result("battery", "full-battery");
   if (mode === Mode.Battery)
     return result(
       dischargeAvailable ? "battery" : "solar",
       dischargeAvailable ? "battery" : "discharge-floor",
     );
-  let remaining = state.remainingNight ?? state.timeOfDay.until(NIGHT_END);
-  if (remaining.sign < 0) remaining = remaining.add({ hours: 24 });
   if (
     mode === Mode.Reserve &&
     night &&
     dischargeAvailable &&
-    soc > min + 2 * Math.ceil(remaining.total("hours"))
+    soc > min + 2 * remainingNightHours(state)
   )
     return result("battery", "reserve-available");
   return result(soc > min + 1 ? "solar" : "stopped", "solar-eligibility");

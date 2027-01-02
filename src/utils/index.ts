@@ -1,8 +1,8 @@
-export function powerToAmps(power: number) {
+export function powerToAmps(power: number): number {
   return Math.round(power / SYSTEM_VOLTAGE);
 }
 
-export function ampsToPower(amps: number) {
+export function ampsToPower(amps: number): number {
   return Math.round(amps * SYSTEM_VOLTAGE);
 }
 

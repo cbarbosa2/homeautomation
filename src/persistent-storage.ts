@@ -34,10 +34,6 @@ interface StorageValueRequest {
   outside: number;
 }
 
-/**
- * Loads the persistent JSON value from jsonbin.io
- * @returns {Promise<any>} The parsed JSON value
- */
 export async function loadPersistentStorage(): Promise<StorageValueResponse> {
   const response = await fetch(
     `${BIN_BASE_URL}${JSONBIN_ID}/latest?meta=false`,
@@ -51,11 +47,6 @@ export async function loadPersistentStorage(): Promise<StorageValueResponse> {
   return await response.json();
 }
 
-/**
- * Saves the given value to persistent storage in jsonbin.io
- * @param {any} value The value to save
- * @returns {Promise<void>}
- */
 export function savePersistentStorage(
   value: StorageValueRequest,
 ): Promise<void> {

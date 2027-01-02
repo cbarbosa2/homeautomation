@@ -134,6 +134,10 @@ export const EXPLICIT_READ_PATHS = DEVICE_TOPICS.filter(
 
 export const SHELLY_TOPIC = "shellyplusi4-083af2013a04/events/rpc";
 
+const VALID_WALLBOX_STATUSES: ReadonlySet<number> = new Set([
+  0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 20, 21, 22, 23, 24,
+]);
+
 export function validControlValue(
   policy: ControlPolicy,
   value: unknown,
@@ -149,8 +153,6 @@ export function validControlValue(
     case "switch":
       return value === 0 || value === 1;
     case "status":
-      return [
-        0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 20, 21, 22, 23, 24,
-      ].includes(value);
+      return VALID_WALLBOX_STATUSES.has(value);
   }
 }

@@ -1,6 +1,7 @@
 import { chmod, readFile, rename, writeFile } from "node:fs/promises";
 import { Temporal } from "../temporal.ts";
-import { systemClock } from "../app-time.ts";
+import { type Clock, systemClock } from "../app-time.ts";
+import { finite } from "../utils/index.ts";
 
 export const TESLA_AUTH_URL = "https://auth.tesla.com/oauth2/v3/authorize";
 export const TESLA_TOKEN_URL =
@@ -33,7 +34,7 @@ export interface TeslaClientOptions {
   apiBase?: string;
   tokenFile?: string;
   fetchImpl?: typeof fetch;
-  clock?: () => Temporal.Instant;
+  clock?: Clock;
 }
 
 let teslaSoc: TeslaSoc | undefined;
@@ -56,7 +57,7 @@ export async function saveTeslaTokens(
   options: {
     fallbackRefreshToken?: string;
     tokenFile?: string;
-    clock?: () => Temporal.Instant;
+    clock?: Clock;
   } = {},
 ): Promise<void> {
   const accessToken = response.access_token;
@@ -94,7 +95,7 @@ export async function teslaAccessToken(
   options: {
     tokenFile?: string;
     fetchImpl?: typeof fetch;
-    clock?: () => Temporal.Instant;
+    clock?: Clock;
   } = {},
 ): Promise<string> {
   const tokenFile = options.tokenFile ?? TESLA_TOKEN_FILE;
@@ -151,13 +152,7 @@ export async function teslaApi(
 ): Promise<{ status: number; data: unknown }> {
   const fetchImpl = options.fetchImpl ?? fetch;
   const apiBase = resolveTeslaApiBase(options.apiBase);
-  const accessToken = await teslaAccessToken(clientId, {
-    ...(options.tokenFile !== undefined
-      ? { tokenFile: options.tokenFile }
-      : {}),
-    fetchImpl,
-    ...(options.clock !== undefined ? { clock: options.clock } : {}),
-  });
+  const accessToken = await teslaAccessToken(clientId, options);
 
   const headers = new Headers(init.headers);
   headers.set("Authorization", `Bearer ${accessToken}`);
@@ -182,17 +177,26 @@ export async function teslaApi(
   return { status: response.status, data };
 }
 
-export function parseTeslaVehicleState(payload: unknown): string | undefined {
+function extractResponseObject(
+  payload: unknown,
+): Record<string, unknown> | undefined {
   if (!payload || typeof payload !== "object" || !("response" in payload)) {
     return undefined;
   }
 
   const inner = (payload as { response?: unknown }).response;
-  if (!inner || typeof inner !== "object" || !("state" in inner)) {
+  return inner && typeof inner === "object"
+    ? (inner as Record<string, unknown>)
+    : undefined;
+}
+
+export function parseTeslaVehicleState(payload: unknown): string | undefined {
+  const inner = extractResponseObject(payload);
+  if (!inner || !("state" in inner)) {
     return undefined;
   }
 
-  const state = (inner as { state?: unknown }).state;
+  const { state } = inner;
   return typeof state === "string" && state.trim() ? state.trim() : undefined;
 }
 
@@ -200,26 +204,18 @@ export function parseTeslaSoc(
   payload: unknown,
   fallbackAt: Temporal.Instant = systemClock(),
 ): TeslaSoc | undefined {
-  if (!payload || typeof payload !== "object" || !("response" in payload)) {
+  const inner = extractResponseObject(payload);
+  if (!inner || !("charge_state" in inner)) {
     return undefined;
   }
 
-  const inner = (payload as { response?: unknown }).response;
-  if (!inner || typeof inner !== "object" || !("charge_state" in inner)) {
-    return undefined;
-  }
-
-  const chargeState = (inner as { charge_state?: unknown }).charge_state;
+  const { charge_state: chargeState } = inner;
   if (!chargeState || typeof chargeState !== "object") {
     return undefined;
   }
 
   const { battery_level, timestamp } = chargeState as Record<string, unknown>;
-  if (typeof battery_level !== "number" || !Number.isFinite(battery_level)) {
-    return undefined;
-  }
-
-  if (battery_level < 0 || battery_level > 100) {
+  if (!finite(battery_level) || battery_level < 0 || battery_level > 100) {
     return undefined;
   }
 

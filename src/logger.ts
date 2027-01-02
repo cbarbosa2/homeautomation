@@ -1,7 +1,6 @@
-import { readFileSync } from "node:fs";
-// src/logger.ts
 // Explicit LogLayer integration with Logflare transport.
 // Falls back to console when LogLayer credentials are not available.
+import { readFileSync } from "node:fs";
 import { LogLayer } from "loglayer";
 import { LogflareTransport } from "@loglayer/transport-logflare";
 import { serializeError } from "serialize-error";
@@ -37,9 +36,6 @@ if (LOGLAYER_SOURCE_ID && LOGLAYER_API_KEY) {
         onError: (err: unknown) => {
           console.error("Failed to send logs to Logflare:", err);
         },
-        onDebug: () => {
-          // console.log("Log entry being sent to Logflare:", entry);
-        },
       }),
     });
   } catch (e) {
@@ -60,21 +56,39 @@ export function logError(...args: unknown[]): void {
   log("error", ...args);
 }
 
-function log(level: "info" | "warn" | "error", ...args: unknown[]): void {
+type LogLevel = "info" | "warn" | "error";
+
+function sendToLogLayer(
+  target: LogLayer,
+  level: LogLevel,
+  args: unknown[],
+): void {
   const payload = makePayload(args);
+  if (payload instanceof Error) {
+    target
+      .withMetadata({ host: HOST_ID })
+      .withError(payload)
+      [level](payload.message);
+    return;
+  }
+
+  if (typeof payload === "object" && payload !== null) {
+    const { message, ...metadata } = payload as Record<string, unknown>;
+    target
+      .withMetadata({ ...metadata, host: HOST_ID })
+      [level](typeof message === "string" ? message : "");
+    return;
+  }
+
+  target
+    .withMetadata({ host: HOST_ID })
+    [level](payload === undefined ? "" : String(payload));
+}
+
+function log(level: LogLevel, ...args: unknown[]): void {
   if (logger) {
     try {
-      if (payload instanceof Error) {
-        const entry = logger.withMetadata({ host: HOST_ID }).withError(payload);
-        entry[level](payload.message);
-      } else if (typeof payload === "object" && payload !== null) {
-        const { message, ...metadata } = payload as Record<string, unknown>;
-        const entry = logger.withMetadata({ ...metadata, host: HOST_ID });
-        entry[level](typeof message === "string" ? message : "");
-      } else {
-        const entry = logger.withMetadata({ host: HOST_ID });
-        entry[level](payload === undefined ? "" : String(payload));
-      }
+      sendToLogLayer(logger, level, args);
     } catch (e) {
       console.error(`LogLayer.${level} failed:`, e);
     }

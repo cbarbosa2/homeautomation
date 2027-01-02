@@ -25,7 +25,7 @@ import { setupWallSwitchHandler } from "./charge-mode/wall-switch-handler.ts";
 import { restorePersistedChargeSettings } from "./charge-mode/charge-mode-switcher.ts";
 import { getVehicleSoc, loadVehicleSoc } from "./bmw-cardata/bmw-cardata.ts";
 import { loadTeslaSoc } from "./tesla-fleet/tesla-fleet.ts";
-import { METRICS } from "./prometheus/metrics.ts";
+import { METRICS, type MetricInfo } from "./prometheus/metrics.ts";
 
 const AWAKE_MQTT_INTERVAL = Temporal.Duration.from({ seconds: 30 });
 
@@ -121,35 +121,47 @@ class HomeAutomationApp {
     }
   }
 
-  private setupScheduledTasks() {
+  private scheduleVehicleSocTask(
+    name: string,
+    socGauge: MetricInfo,
+    timestampGauge: MetricInfo,
+    load: () => Promise<
+      { percent: number; observedAt: Temporal.Instant } | null | undefined
+    >,
+  ): void {
+    let loading = false;
+    scheduler.cron(name, "5,35 * * * *", async () => {
+      if (loading) return;
+      loading = true;
+      try {
+        const value = await load();
+        if (value) {
+          this.metrics.setGauge(socGauge, value.percent);
+          this.metrics.setGauge(
+            timestampGauge,
+            value.observedAt.epochMilliseconds / 1000,
+          );
+        }
+      } finally {
+        loading = false;
+      }
+    });
+    void scheduler.triggerTask(name);
+  }
+
+  private setupScheduledTasks(): void {
     const { BMW_CARDATA_CLIENT_ID, BMW_CARDATA_VIN, BMW_CARDATA_CONTAINER_ID } =
       process.env;
     const bmwClientId = BMW_CARDATA_CLIENT_ID?.trim();
     const bmwVin = BMW_CARDATA_VIN?.trim();
     const bmwContainerId = BMW_CARDATA_CONTAINER_ID?.trim();
     if (bmwClientId && bmwVin && bmwContainerId) {
-      let loadingBmwSoc = false;
-      scheduler.cron("Load BMW i3 SOC", "5,35 * * * *", async () => {
-        if (loadingBmwSoc) return;
-        loadingBmwSoc = true;
-        try {
-          const value = await loadVehicleSoc(
-            bmwClientId,
-            bmwVin,
-            bmwContainerId,
-          );
-          if (value) {
-            this.metrics.setGauge(METRICS.GAUGES.BMW_I3_SOC, value.percent);
-            this.metrics.setGauge(
-              METRICS.GAUGES.BMW_I3_SOC_TIMESTAMP,
-              value.observedAt.epochMilliseconds / 1000,
-            );
-          }
-        } finally {
-          loadingBmwSoc = false;
-        }
-      });
-      void scheduler.triggerTask("Load BMW i3 SOC");
+      this.scheduleVehicleSocTask(
+        "Load BMW i3 SOC",
+        METRICS.GAUGES.BMW_I3_SOC,
+        METRICS.GAUGES.BMW_I3_SOC_TIMESTAMP,
+        () => loadVehicleSoc(bmwClientId, bmwVin, bmwContainerId),
+      );
     }
 
     const { TESLA_CLIENT_ID, TESLA_VIN, TESLA_FLEET_API_BASE } = process.env;
@@ -157,26 +169,15 @@ class HomeAutomationApp {
     const teslaVin = TESLA_VIN?.trim();
     const teslaApiBase = TESLA_FLEET_API_BASE?.trim();
     if (teslaClientId && teslaVin) {
-      let loadingTeslaSoc = false;
-      scheduler.cron("Load Tesla SOC", "5,35 * * * *", async () => {
-        if (loadingTeslaSoc) return;
-        loadingTeslaSoc = true;
-        try {
-          const value = await loadTeslaSoc(teslaClientId, teslaVin, {
+      this.scheduleVehicleSocTask(
+        "Load Tesla SOC",
+        METRICS.GAUGES.TESLA_SOC,
+        METRICS.GAUGES.TESLA_SOC_TIMESTAMP,
+        () =>
+          loadTeslaSoc(teslaClientId, teslaVin, {
             ...(teslaApiBase ? { apiBase: teslaApiBase } : {}),
-          });
-          if (value) {
-            this.metrics.setGauge(METRICS.GAUGES.TESLA_SOC, value.percent);
-            this.metrics.setGauge(
-              METRICS.GAUGES.TESLA_SOC_TIMESTAMP,
-              value.observedAt.epochMilliseconds / 1000,
-            );
-          }
-        } finally {
-          loadingTeslaSoc = false;
-        }
-      });
-      void scheduler.triggerTask("Load Tesla SOC");
+          }),
+      );
     }
 
     scheduler.interval("Awake MQTT", AWAKE_MQTT_INTERVAL, () => {
@@ -231,7 +232,6 @@ class HomeAutomationApp {
   }
 }
 
-// Log uncaught exceptions and unhandled rejections
 process.on("SIGUSR1", async () => {
   await logError("Received SIGUSR1 - possible manual or system stop.");
 });

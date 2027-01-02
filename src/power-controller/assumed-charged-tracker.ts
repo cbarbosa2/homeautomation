@@ -68,31 +68,7 @@ export class AssumedChargedTracker {
 
       const entry = this.assumedCharged.get(l);
       if (entry) {
-        if (Temporal.Instant.compare(now, entry.expiresAt) >= 0) {
-          this.assumedCharged.delete(l);
-          logInfo(
-            `Cleared assumed-charged flag for ${locationName(l)} wallbox (1h elapsed)`,
-          );
-        } else if (status !== undefined) {
-          if (entry.settling) {
-            if (TRANSITIONAL_STATUSES.has(status)) {
-              // Wait for self-induced StartCharging/StopCharging to settle.
-            } else if (IDLE_SETTLE_STATUSES.has(status)) {
-              entry.status = status;
-              entry.settling = false;
-            } else {
-              this.assumedCharged.delete(l);
-              logInfo(
-                `Cleared assumed-charged flag for ${locationName(l)} wallbox (status changed to ${status})`,
-              );
-            }
-          } else if (status !== entry.status) {
-            this.assumedCharged.delete(l);
-            logInfo(
-              `Cleared assumed-charged flag for ${locationName(l)} wallbox (status changed from ${entry.status} to ${status})`,
-            );
-          }
-        }
+        this.updateAssumedChargedEntry(l, entry, status, now);
         this.pendingStarts.delete(l);
         continue;
       }
@@ -104,13 +80,9 @@ export class AssumedChargedTracker {
         mode === Mode.Manual ||
         status === undefined ||
         !canCharge(status) ||
-        !finite(power)
+        !finite(power) ||
+        power > 0
       ) {
-        this.pendingStarts.delete(l);
-        continue;
-      }
-
-      if (power > 0) {
         this.pendingStarts.delete(l);
         continue;
       }
@@ -130,6 +102,47 @@ export class AssumedChargedTracker {
           `Flagged ${locationName(l)} wallbox as assumed charged (0 W for 30s, status=${status}, expires=${expiresAt.toString()})`,
         );
       }
+    }
+  }
+
+  private updateAssumedChargedEntry(
+    location: L,
+    entry: AssumedChargedEntry,
+    status: Status | undefined,
+    now: Temporal.Instant,
+  ): void {
+    if (Temporal.Instant.compare(now, entry.expiresAt) >= 0) {
+      this.assumedCharged.delete(location);
+      logInfo(
+        `Cleared assumed-charged flag for ${locationName(location)} wallbox (1h elapsed)`,
+      );
+      return;
+    }
+
+    if (status === undefined) return;
+
+    if (entry.settling) {
+      // Wait for self-induced StartCharging/StopCharging to settle.
+      if (TRANSITIONAL_STATUSES.has(status)) return;
+
+      if (IDLE_SETTLE_STATUSES.has(status)) {
+        entry.status = status;
+        entry.settling = false;
+        return;
+      }
+
+      this.assumedCharged.delete(location);
+      logInfo(
+        `Cleared assumed-charged flag for ${locationName(location)} wallbox (status changed to ${status})`,
+      );
+      return;
+    }
+
+    if (status !== entry.status) {
+      this.assumedCharged.delete(location);
+      logInfo(
+        `Cleared assumed-charged flag for ${locationName(location)} wallbox (status changed from ${entry.status} to ${status})`,
+      );
     }
   }
 

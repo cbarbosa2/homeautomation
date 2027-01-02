@@ -1,4 +1,5 @@
 import { EventEmitter } from "./event-emitter.ts";
+import type { WallSwitchNotification } from "./device-telemetry.ts";
 
 /**
  * These values are read from MQTT and trigger the respective event
@@ -6,9 +7,7 @@ import { EventEmitter } from "./event-emitter.ts";
 export const events = {
   wallboxCurrentInsideUpdated: new EventEmitter<number>(),
   wallboxCurrentOutsideUpdated: new EventEmitter<number>(),
-  wallSwitchUpdated: new EventEmitter<{
-    params: { events: { id: number; event: string }[] };
-  }>(),
+  wallSwitchUpdated: new EventEmitter<WallSwitchNotification>(),
 };
 
 export enum WallboxChargeMode {

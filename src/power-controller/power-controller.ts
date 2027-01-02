@@ -1,5 +1,6 @@
 import { globals, WallboxChargeMode, WallboxLocation } from "../globals.ts";
 import { POWER_CONTROL_ENABLED, VICTRON_PORTAL_ID } from "../constants.ts";
+import { CONTROL_PATHS, wallboxPath } from "../device-topics.ts";
 import { logInfo } from "../logger.ts";
 import type { MqttClient } from "../mqtt-client.ts";
 
@@ -34,18 +35,9 @@ export async function runCommands(
   modeAt: (location: WallboxLocation) => WallboxChargeMode | undefined = (
     location,
   ) => globals.wallboxChargeMode.get(location),
-) {
+): Promise<void> {
   for (const command of commands) {
-    const location = [
-      CommandType.InsideCurrent,
-      CommandType.InsideStartStop,
-    ].includes(command.type)
-      ? WallboxLocation.Inside
-      : [CommandType.OutsideCurrent, CommandType.OutsideStartStop].includes(
-            command.type,
-          )
-        ? WallboxLocation.Outside
-        : undefined;
+    const location = commandLocation(command.type);
     if (location !== undefined && modeAt(location) === WallboxChargeMode.Manual)
       continue;
     const topic = getTopic(command);
@@ -58,19 +50,32 @@ export async function runCommands(
   }
 }
 
+function commandLocation(type: CommandType): WallboxLocation | undefined {
+  switch (type) {
+    case CommandType.InsideCurrent:
+    case CommandType.InsideStartStop:
+      return WallboxLocation.Inside;
+    case CommandType.OutsideCurrent:
+    case CommandType.OutsideStartStop:
+      return WallboxLocation.Outside;
+    default:
+      return undefined;
+  }
+}
+
 function getTopic(command: PowerCommand): string | undefined {
-  const BASE = `W/${VICTRON_PORTAL_ID}/`;
+  const base = `W/${VICTRON_PORTAL_ID}/`;
   switch (command.type) {
     case CommandType.InsideCurrent:
-      return `${BASE}evcharger/40/SetCurrent`;
+      return `${base}${wallboxPath(WallboxLocation.Inside, "SetCurrent")}`;
     case CommandType.OutsideCurrent:
-      return `${BASE}evcharger/41/SetCurrent`;
+      return `${base}${wallboxPath(WallboxLocation.Outside, "SetCurrent")}`;
     case CommandType.InsideStartStop:
-      return `${BASE}evcharger/40/StartStop`;
+      return `${base}${wallboxPath(WallboxLocation.Inside, "StartStop")}`;
     case CommandType.OutsideStartStop:
-      return `${BASE}evcharger/41/StartStop`;
+      return `${base}${wallboxPath(WallboxLocation.Outside, "StartStop")}`;
     case CommandType.BatteryMaxChargePower:
-      return `${BASE}settings/0/Settings/CGwacs/MaxChargePower`;
+      return `${base}${CONTROL_PATHS.batteryMaxChargePower}`;
     default:
       return undefined;
   }

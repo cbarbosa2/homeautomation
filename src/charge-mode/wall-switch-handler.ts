@@ -23,6 +23,12 @@ const mapIdAndPushesToChargeMode = new Map([
   ["3_3", WallboxChargeMode.Manual],
 ]);
 
+const PUSH_COUNT_BY_EVENT = new Map<string, number>([
+  ["single_push", 1],
+  ["double_push", 2],
+  ["triple_push", 3],
+]);
+
 const AMPS_FORCING_MANUAL_MODE = 6;
 
 export function setupWallSwitchHandler(
@@ -33,47 +39,44 @@ export function setupWallSwitchHandler(
   events.wallSwitchUpdated.subscribe((payload) => {
     return handleWallSwitch(metrics, payload);
   });
-  events.wallboxCurrentInsideUpdated.subscribe(async (payload) => {
-    if (Number(payload) === AMPS_FORCING_MANUAL_MODE) {
-      const saved = setChargeMode(
-        metrics,
-        WallboxLocation.Inside,
-        WallboxChargeMode.Manual,
-      );
+
+  const subscribeManualCurrent = (
+    event: typeof events.wallboxCurrentInsideUpdated,
+    location: WallboxLocation,
+    commandType: CommandType,
+  ): void => {
+    event.subscribe(async (payload) => {
+      if (Number(payload) !== AMPS_FORCING_MANUAL_MODE) return;
+
+      const saved = setChargeMode(metrics, location, WallboxChargeMode.Manual);
       await Promise.all([
         saved,
         setWallboxOutOfManualCurrent(
           mqttClient,
-          CommandType.InsideCurrent,
+          commandType,
           publicationEnabled,
         ),
       ]);
-    }
-  });
-  events.wallboxCurrentOutsideUpdated.subscribe(async (payload) => {
-    if (Number(payload) === AMPS_FORCING_MANUAL_MODE) {
-      const saved = setChargeMode(
-        metrics,
-        WallboxLocation.Outside,
-        WallboxChargeMode.Manual,
-      );
-      await Promise.all([
-        saved,
-        setWallboxOutOfManualCurrent(
-          mqttClient,
-          CommandType.OutsideCurrent,
-          publicationEnabled,
-        ),
-      ]);
-    }
-  });
+    });
+  };
+
+  subscribeManualCurrent(
+    events.wallboxCurrentInsideUpdated,
+    WallboxLocation.Inside,
+    CommandType.InsideCurrent,
+  );
+  subscribeManualCurrent(
+    events.wallboxCurrentOutsideUpdated,
+    WallboxLocation.Outside,
+    CommandType.OutsideCurrent,
+  );
 }
 
 function setWallboxOutOfManualCurrent(
   mqttClient: MqttClient,
   commandType: CommandType,
   publicationEnabled: boolean,
-) {
+): Promise<void> {
   return runCommands(
     [
       {
@@ -93,29 +96,20 @@ async function handleWallSwitch(
   payload: {
     params: { events: { id: number; event: string }[] };
   },
-) {
+): Promise<void> {
   const { id, event } = payload.params.events[0] as {
     id: number;
     event: string;
   };
 
-  let pushes: number;
-  if (String(event) === "single_push") {
-    pushes = 1;
-  } else if (String(event) === "double_push") {
-    pushes = 2;
-  } else if (String(event) === "triple_push") {
-    pushes = 3;
-  } else {
-    return;
-  }
+  const pushes = PUSH_COUNT_BY_EVENT.get(String(event));
+  if (pushes === undefined) return;
 
   const mode = mapIdAndPushesToChargeMode.get(`${id}_${pushes}`);
+  if (mode == null) return;
 
-  if (mode != null) {
-    const location = [0, 1].includes(Number(id))
-      ? WallboxLocation.Inside
-      : WallboxLocation.Outside;
-    await setChargeMode(metrics, location, mode);
-  }
+  const location = [0, 1].includes(Number(id))
+    ? WallboxLocation.Inside
+    : WallboxLocation.Outside;
+  await setChargeMode(metrics, location, mode);
 }

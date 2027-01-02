@@ -9,33 +9,31 @@ import {
   WALLBOX_MIN_START_AMPS,
 } from "./power-constants.ts";
 
+const CHARGEABLE_STATUSES: ReadonlySet<Status> = new Set([
+  Status.Connected,
+  Status.Charging,
+  Status.WaitingForStart,
+  Status.StartCharging,
+  Status.WaitingForSun,
+  Status.LowSOC,
+  Status.StopCharging,
+  Status.ChargingLimit,
+  Status.SwitchingTo1Phase,
+  Status.SwitchingTo3Phase,
+]);
+
+const CHARGING_STATUSES: ReadonlySet<Status> = new Set([
+  Status.Charging,
+  Status.SwitchingTo1Phase,
+  Status.SwitchingTo3Phase,
+]);
+
 export function canCharge(status: Status | undefined): boolean {
-  return (
-    status !== undefined &&
-    [
-      Status.Connected,
-      Status.Charging,
-      Status.WaitingForStart,
-      Status.StartCharging,
-      Status.WaitingForSun,
-      Status.LowSOC,
-      Status.StopCharging,
-      Status.ChargingLimit,
-      Status.SwitchingTo1Phase,
-      Status.SwitchingTo3Phase,
-    ].includes(status)
-  );
+  return status !== undefined && CHARGEABLE_STATUSES.has(status);
 }
 
 export function isCharging(status: Status | undefined): boolean {
-  return (
-    status !== undefined &&
-    [
-      Status.Charging,
-      Status.SwitchingTo1Phase,
-      Status.SwitchingTo3Phase,
-    ].includes(status)
-  );
+  return status !== undefined && CHARGING_STATUSES.has(status);
 }
 
 /** Whole amps only; insufficient start power must not reserve any budget. */
@@ -49,8 +47,8 @@ export function wallboxAmps(
     MAX_AMPS_PER_LOCATION.get(location) as number,
     Math.floor(watts / SYSTEM_VOLTAGE),
   );
-  return amps <
-    (isCharging(status) ? WALLBOX_MIN_CHARGE_AMPS : WALLBOX_MIN_START_AMPS)
-    ? 0
-    : amps;
+  const minAmps = isCharging(status)
+    ? WALLBOX_MIN_CHARGE_AMPS
+    : WALLBOX_MIN_START_AMPS;
+  return amps < minAmps ? 0 : amps;
 }

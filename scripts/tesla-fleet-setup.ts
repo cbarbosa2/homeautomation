@@ -14,6 +14,7 @@ import {
   teslaApi,
   type TeslaTokenResponse,
 } from "../src/tesla-fleet/tesla-fleet.ts";
+import { updateEnvFile } from "./env-file.ts";
 
 loadEnv();
 
@@ -39,20 +40,26 @@ const domain = (TESLA_DOMAIN?.trim() || "solar.carlosb.com")
 const apiBase = resolveTeslaApiBase(TESLA_FLEET_API_BASE);
 const redirectUri = `https://${domain}/api/tesla/callback`;
 
-async function ensureKeyPair(): Promise<string> {
-  let privateKeyPem: string | undefined;
+async function readOptionalFile(path: string): Promise<string | undefined> {
   try {
-    privateKeyPem = await readFile(TESLA_PRIVATE_KEY_FILE, "utf8");
+    return await readFile(path, "utf8");
   } catch {
-    privateKeyPem = undefined;
+    return undefined;
   }
+}
 
-  let publicKeyPem: string | undefined;
-  try {
-    publicKeyPem = await readFile(TESLA_PUBLIC_KEY_FILE, "utf8");
-  } catch {
-    publicKeyPem = undefined;
-  }
+async function writeFileWithMode(
+  path: string,
+  content: string,
+  mode: number,
+): Promise<void> {
+  await writeFile(path, content, { mode });
+  await chmod(path, mode);
+}
+
+async function ensureKeyPair(): Promise<string> {
+  const privateKeyPem = await readOptionalFile(TESLA_PRIVATE_KEY_FILE);
+  let publicKeyPem = await readOptionalFile(TESLA_PUBLIC_KEY_FILE);
 
   if (privateKeyPem && publicKeyPem) {
     console.log(
@@ -65,8 +72,7 @@ async function ensureKeyPair(): Promise<string> {
     publicKeyPem = createPublicKey(privateKeyPem)
       .export({ type: "spki", format: "pem" })
       .toString();
-    await writeFile(TESLA_PUBLIC_KEY_FILE, publicKeyPem, { mode: 0o644 });
-    await chmod(TESLA_PUBLIC_KEY_FILE, 0o644);
+    await writeFileWithMode(TESLA_PUBLIC_KEY_FILE, publicKeyPem, 0o644);
     console.log(`Derived ${TESLA_PUBLIC_KEY_FILE} from existing private key.`);
     return publicKeyPem;
   }
@@ -77,12 +83,8 @@ async function ensureKeyPair(): Promise<string> {
     privateKeyEncoding: { type: "pkcs8", format: "pem" },
   });
 
-  await writeFile(TESLA_PRIVATE_KEY_FILE, generated.privateKey, {
-    mode: 0o600,
-  });
-  await chmod(TESLA_PRIVATE_KEY_FILE, 0o600);
-  await writeFile(TESLA_PUBLIC_KEY_FILE, generated.publicKey, { mode: 0o644 });
-  await chmod(TESLA_PUBLIC_KEY_FILE, 0o644);
+  await writeFileWithMode(TESLA_PRIVATE_KEY_FILE, generated.privateKey, 0o600);
+  await writeFileWithMode(TESLA_PUBLIC_KEY_FILE, generated.publicKey, 0o644);
   console.log(
     `Generated new prime256v1 key pair (${TESLA_PRIVATE_KEY_FILE}, ${TESLA_PUBLIC_KEY_FILE}).`,
   );
@@ -120,15 +122,18 @@ async function verifyPublicKeyHosted(expectedPublicKey: string): Promise<void> {
   console.log("Hosted public key verified.");
 }
 
-async function registerPartnerDomain(): Promise<void> {
+async function registerPartnerDomain(
+  clientId: string,
+  clientSecret: string,
+): Promise<void> {
   console.log(`Requesting partner token for ${apiBase} ...`);
   const tokenResponse = await fetch(TESLA_TOKEN_URL, {
     method: "POST",
     headers: { "Content-Type": "application/x-www-form-urlencoded" },
     body: new URLSearchParams({
       grant_type: "client_credentials",
-      client_id: clientId ?? "",
-      client_secret: clientSecret ?? "",
+      client_id: clientId,
+      client_secret: clientSecret,
       scope: "openid vehicle_device_data",
       audience: apiBase,
     }),
@@ -207,7 +212,7 @@ function extractAuthorizationCode(
 
 const publicKeyPem = await ensureKeyPair();
 await verifyPublicKeyHosted(publicKeyPem);
-await registerPartnerDomain();
+await registerPartnerDomain(clientId, clientSecret);
 
 const state = randomBytes(24).toString("base64url");
 const authorizeUrl = new URL(TESLA_AUTH_URL);
@@ -297,17 +302,11 @@ if (!selectedVin || !vehicles.some((item) => item.vin === selectedVin)) {
   );
 }
 
-let env = await readFile(".env", "utf8");
-for (const [key, value] of Object.entries({
+await updateEnvFile({
   TESLA_VIN: selectedVin,
   TESLA_DOMAIN: domain,
   TESLA_FLEET_API_BASE: apiBase,
-})) {
-  const lines = env.split("\n").filter((line) => !line.startsWith(`${key}=`));
-  env = `${lines.join("\n").trimEnd()}\n${key}=${value}\n`;
-}
-await writeFile(".env", env, { mode: 0o600 });
-await chmod(".env", 0o600);
+});
 
 console.log(
   `Tesla Fleet API setup complete for VIN ${selectedVin}. Restart the home automation service.`,

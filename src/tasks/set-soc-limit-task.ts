@@ -14,6 +14,10 @@ import { finite, kwhToSoc } from "../utils/index.ts";
 const EVENING_SOC_ADJUSTMENT_TIME = NIGHT_START.add({ minutes: 1 });
 const POST_MIDNIGHT_RETRY_END = NIGHT_END.subtract({ minutes: 1 });
 
+function floorToMinute(instant: Temporal.Instant): Temporal.Instant {
+  return instant.round({ smallestUnit: "minute", roundingMode: "floor" });
+}
+
 export function seasonalFloorSoc(instant: Temporal.Instant): number {
   const today = appTime(instant);
   return today.month < 3 ||
@@ -98,10 +102,7 @@ export class SetSocLimitTask {
     ) => number | undefined = () => undefined,
   ) {
     // The constructor does not run missed actions, even within a scheduled minute.
-    this.lastMinute = clock().round({
-      smallestUnit: "minute",
-      roundingMode: "floor",
-    });
+    this.lastMinute = floorToMinute(clock());
   }
 
   public getFullChargeTargetStatus(): FullChargeTargetStatus {
@@ -115,36 +116,38 @@ export class SetSocLimitTask {
     enabled: boolean,
   ): Promise<FullChargeTargetStatus> {
     if (enabled) {
-      if (this.targetFullCharge) {
-        return this.getFullChargeTargetStatus();
-      }
+      return await this.enableTargetFullCharge();
+    }
+    return await this.disableTargetFullCharge();
+  }
 
-      const now = this.clock();
-      if (!isOvernightSocWindow(now)) {
-        this.targetFullCharge = true;
-        return this.getFullChargeTargetStatus();
-      }
-
-      const targetDate = overnightTargetDate(now);
-      const minute = now.round({
-        smallestUnit: "minute",
-        roundingMode: "floor",
-      });
-      if (this.isAtFullSoc()) {
-        this.targetFullCharge = false;
-        this.fullChargeActive = undefined;
-        this.startNormalEveningPending(targetDate, minute, true);
-        await this.processPending(minute);
-        return this.getFullChargeTargetStatus();
-      }
-
-      await this.publishFullChargeLimit();
-      this.pending = undefined;
-      this.targetFullCharge = true;
-      this.fullChargeActive = { targetDate, published: true };
+  private async enableTargetFullCharge(): Promise<FullChargeTargetStatus> {
+    if (this.targetFullCharge) {
       return this.getFullChargeTargetStatus();
     }
 
+    const now = this.clock();
+    if (!isOvernightSocWindow(now)) {
+      this.targetFullCharge = true;
+      return this.getFullChargeTargetStatus();
+    }
+
+    const targetDate = overnightTargetDate(now);
+    const minute = floorToMinute(now);
+    if (this.isAtFullSoc()) {
+      this.releaseFullChargeToEvening(targetDate, minute, true);
+      await this.processPending(minute);
+      return this.getFullChargeTargetStatus();
+    }
+
+    await this.publishFullChargeLimit();
+    this.pending = undefined;
+    this.targetFullCharge = true;
+    this.fullChargeActive = { targetDate, published: true };
+    return this.getFullChargeTargetStatus();
+  }
+
+  private async disableTargetFullCharge(): Promise<FullChargeTargetStatus> {
     if (!this.targetFullCharge && !this.fullChargeActive) {
       return this.getFullChargeTargetStatus();
     }
@@ -154,10 +157,7 @@ export class SetSocLimitTask {
     this.fullChargeActive = undefined;
 
     if (active) {
-      const minute = this.clock().round({
-        smallestUnit: "minute",
-        roundingMode: "floor",
-      });
+      const minute = floorToMinute(this.clock());
       this.startNormalEveningPending(active.targetDate, minute, true);
       await this.processPending(minute);
     }
@@ -198,10 +198,7 @@ export class SetSocLimitTask {
   /** Called each UTC minute; all decisions are made using app civil time. */
   public async tick(): Promise<void> {
     const instant = this.clock();
-    const minute = instant.round({
-      smallestUnit: "minute",
-      roundingMode: "floor",
-    });
+    const minute = floorToMinute(instant);
     if (Temporal.Instant.compare(minute, this.lastMinute) <= 0) return;
     this.lastMinute = minute;
     const now = appTime(instant);
@@ -222,31 +219,38 @@ export class SetSocLimitTask {
       now.minute === EVENING_SOC_ADJUSTMENT_TIME.minute
     ) {
       const targetDate = now.toPlainDate().add({ days: 1 });
-      if (this.targetFullCharge) {
-        if (this.isAtFullSoc()) {
-          this.targetFullCharge = false;
-          this.fullChargeActive = undefined;
-          this.startNormalEveningPending(targetDate, minute);
-        } else {
-          this.pending = undefined;
-          this.fullChargeActive = { targetDate, published: false };
-        }
+      if (this.targetFullCharge && !this.isAtFullSoc()) {
+        this.pending = undefined;
+        this.fullChargeActive = { targetDate, published: false };
+      } else if (this.targetFullCharge) {
+        this.releaseFullChargeToEvening(targetDate, minute);
       } else {
         this.startNormalEveningPending(targetDate, minute);
       }
     }
     if (this.fullChargeActive) {
       if (this.isAtFullSoc()) {
-        const { targetDate } = this.fullChargeActive;
-        this.targetFullCharge = false;
-        this.fullChargeActive = undefined;
-        this.startNormalEveningPending(targetDate, minute, true);
+        this.releaseFullChargeToEvening(
+          this.fullChargeActive.targetDate,
+          minute,
+          true,
+        );
       } else if (!this.fullChargeActive.published) {
         await this.publishFullChargeLimit();
         this.fullChargeActive.published = true;
       }
     }
     await this.processPending(minute);
+  }
+
+  private releaseFullChargeToEvening(
+    targetDate: Temporal.PlainDate,
+    minute: Temporal.Instant,
+    allowPostMidnightDrop = false,
+  ): void {
+    this.targetFullCharge = false;
+    this.fullChargeActive = undefined;
+    this.startNormalEveningPending(targetDate, minute, allowPostMidnightDrop);
   }
 
   private isAtFullSoc(): boolean {
@@ -269,31 +273,24 @@ export class SetSocLimitTask {
         plainTime: Temporal.PlainTime.from({ hour: 0, minute: 1 }),
       })
       .toInstant();
-    if (
+    const usePostMidnightDrop =
       allowPostMidnightDrop &&
-      Temporal.Instant.compare(minute, normalRetryUntil) > 0
-    ) {
-      this.pending = {
-        targetDate,
-        retryUntil: targetDate
+      Temporal.Instant.compare(minute, normalRetryUntil) > 0;
+    const retryUntil = usePostMidnightDrop
+      ? targetDate
           .toZonedDateTime({
             timeZone: APP_TIME_ZONE,
             plainTime: POST_MIDNIGHT_RETRY_END,
           })
-          .toInstant(),
-        retryAt: minute,
-        fallbackPublished: false,
-        stopAfterFallback: true,
-      };
-      return;
-    }
+          .toInstant()
+      : normalRetryUntil;
 
     this.pending = {
       targetDate,
-      retryUntil: normalRetryUntil,
+      retryUntil,
       retryAt: minute,
       fallbackPublished: false,
-      stopAfterFallback: false,
+      stopAfterFallback: usePostMidnightDrop,
     };
   }
 

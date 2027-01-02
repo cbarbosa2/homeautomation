@@ -1,5 +1,8 @@
 /** Validate identifiers before creating MQTT clients or making API requests. */
-export function readVictronConfig(env: (name: string) => string | undefined) {
+export function readVictronConfig(env: (name: string) => string | undefined): {
+  portalId: string;
+  installationId: string;
+} {
   const portalId = env("VICTRON_PORTAL_ID")?.trim();
   if (!portalId || /[\s/+#]/u.test(portalId) || portalId.includes("\0")) {
     throw new Error(

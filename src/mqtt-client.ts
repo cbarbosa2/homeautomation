@@ -29,49 +29,46 @@ export class MqttClient {
     logInfo(`🔌 Connecting to MQTT broker: ${MQTT_BROKER_URL}`);
 
     return await new Promise((resolve, reject) => {
-      try {
-        this.client = mqtt.connect(MQTT_BROKER_URL, {
-          clientId: MQTT_CLIENT_ID,
-          username: MQTT_USERNAME,
-          password: MQTT_PASSWORD,
-          reconnectPeriod: 5000,
-          connectTimeout: 30000,
-        });
+      const client = mqtt.connect(MQTT_BROKER_URL, {
+        clientId: MQTT_CLIENT_ID,
+        username: MQTT_USERNAME,
+        password: MQTT_PASSWORD,
+        reconnectPeriod: 5000,
+        connectTimeout: 30000,
+      });
+      this.client = client;
 
-        this.client.on("connect", () => {
-          logInfo("✅ Connected to MQTT broker");
-          this.isConnected = true;
-          this.metrics.recordMqttConnection(true);
-          resolve();
-        });
+      client.on("connect", () => {
+        logInfo("✅ Connected to MQTT broker");
+        this.isConnected = true;
+        this.metrics.recordMqttConnection(true);
+        resolve();
+      });
 
-        this.client.on("error", (error) => {
-          logError("❌ MQTT connection error:", error);
-          reject(error);
-        });
-
-        this.client.on("close", () => {
-          this.isConnected = false;
-          this.unavailable();
-        });
-
-        this.client.on("offline", () => {
-          this.unavailable();
-          logWarn("⚠️ MQTT client offline");
-          this.isConnected = false;
-          this.metrics.recordMqttConnection(false);
-        });
-
-        this.client.on("reconnect", () => {
-          logInfo("🔄 Reconnecting to MQTT broker...");
-        });
-
-        this.client.on("message", (topic, message) => {
-          this.handleMessage(topic, message.toString());
-        });
-      } catch (error) {
+      client.on("error", (error) => {
+        logError("❌ MQTT connection error:", error);
         reject(error);
-      }
+      });
+
+      client.on("close", () => {
+        this.isConnected = false;
+        this.unavailable();
+      });
+
+      client.on("offline", () => {
+        this.unavailable();
+        logWarn("⚠️ MQTT client offline");
+        this.isConnected = false;
+        this.metrics.recordMqttConnection(false);
+      });
+
+      client.on("reconnect", () => {
+        logInfo("🔄 Reconnecting to MQTT broker...");
+      });
+
+      client.on("message", (topic, message) => {
+        this.handleMessage(topic, message.toString());
+      });
     });
   }
 
@@ -88,11 +85,16 @@ export class MqttClient {
     }
   }
 
-  async subscribe(topic: string): Promise<void> {
+  private requireConnectedClient(): MqttClientType {
     const client = this.client;
     if (!client || !this.isConnected) {
       throw new Error("MQTT client not connected");
     }
+    return client;
+  }
+
+  async subscribe(topic: string): Promise<void> {
+    const client = this.requireConnectedClient();
 
     return await new Promise((resolve, reject) => {
       client.subscribe(topic, (error) => {
@@ -113,10 +115,7 @@ export class MqttClient {
     retain = false,
     log = false,
   ): Promise<void> {
-    const client = this.client;
-    if (!client || !this.isConnected) {
-      throw new Error("MQTT client not connected");
-    }
+    const client = this.requireConnectedClient();
 
     return await new Promise((resolve, reject) => {
       client.publish(topic, message, { retain }, (error) => {
@@ -143,26 +142,28 @@ export class MqttClient {
     }
   }
 
-  private processMessage(topic: string, data: unknown): void {
-    // Check for exact topic match first
+  private findHandler(
+    topic: string,
+  ): ((topic: string, data: unknown) => void) | undefined {
     const exactHandler = this.topicHandlers.get(topic);
-    if (exactHandler) {
-      this.metrics.recordMqttMessage("received");
-      exactHandler(topic, data);
+    if (exactHandler) return exactHandler;
+
+    for (const [pattern, handler] of this.topicHandlers) {
+      if (this.matchesTopic(pattern, topic)) return handler;
+    }
+
+    return undefined;
+  }
+
+  private processMessage(topic: string, data: unknown): void {
+    const handler = this.findHandler(topic);
+    if (!handler) {
+      logInfo(`🔄 No handler for topic ${topic}:`, data);
       return;
     }
 
-    // Check for wildcard matches
-    for (const [pattern, handler] of this.topicHandlers) {
-      if (this.matchesTopic(pattern, topic)) {
-        this.metrics.recordMqttMessage("received");
-        handler(topic, data);
-        return;
-      }
-    }
-
-    // Default behavior if no handler found
-    logInfo(`🔄 No handler for topic ${topic}:`, data);
+    this.metrics.recordMqttMessage("received");
+    handler(topic, data);
   }
 
   getConnectionStatus(): boolean {

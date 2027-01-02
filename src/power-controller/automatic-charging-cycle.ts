@@ -11,9 +11,27 @@ import { runCommands } from "./power-controller.ts";
 import { Temporal } from "../temporal.ts";
 
 import { AssumedChargedTracker } from "./assumed-charged-tracker.ts";
-import { BatterySupportController } from "./battery-support-controller.ts";
+import {
+  BatterySupportController,
+  type BatteryDischargeStatus,
+} from "./battery-support-controller.ts";
 
 const VEHICLE_SOC_MAX_AGE = Temporal.Duration.from({ minutes: 90 });
+
+function freshVehicleSoc(
+  reading: VehicleSoc | undefined,
+  now: Temporal.Instant,
+): number | undefined {
+  if (!reading) return undefined;
+  if (Temporal.Instant.compare(reading.observedAt, now) > 0) return undefined;
+  if (
+    Temporal.Instant.compare(reading.observedAt.add(VEHICLE_SOC_MAX_AGE), now) <
+    0
+  ) {
+    return undefined;
+  }
+  return reading.percent;
+}
 
 type Readings = Omit<
   InputState & SystemState,
@@ -46,7 +64,7 @@ export class AutomaticChargingCycle {
     this.assumedCharged = new AssumedChargedTracker(dependencies.clock);
   }
 
-  getBatteryDischargeStatus() {
+  getBatteryDischargeStatus(): BatteryDischargeStatus {
     return this.support.getDischargeStatus(
       this.dependencies.telemetry().telemetryValid !== false,
     );
@@ -60,16 +78,7 @@ export class AutomaticChargingCycle {
       const { telemetry, modes, insideVehicleSoc, clock, publisher, enabled } =
         this.dependencies;
       const now = clock();
-      const insideVehicleReading = insideVehicleSoc?.();
-      const insideVehicleSOC =
-        insideVehicleReading &&
-        Temporal.Instant.compare(insideVehicleReading.observedAt, now) <= 0 &&
-        Temporal.Instant.compare(
-          insideVehicleReading.observedAt.add(VEHICLE_SOC_MAX_AGE),
-          now,
-        ) >= 0
-          ? insideVehicleReading.percent
-          : undefined;
+      const insideVehicleSOC = freshVehicleSoc(insideVehicleSoc?.(), now);
       const state = {
         ...telemetry(),
         insideVehicleSOC,
@@ -102,11 +111,12 @@ export class AutomaticChargingCycle {
       );
       this.support.recordCommands(this.builder, targets);
       this.assumedCharged.recordCommands(state, targets, commands);
-      await runCommands(commands, publisher, enabled, (location) =>
-        modes().get(location) === state.wallboxChargeMode.get(location)
-          ? modes().get(location)
-          : WallboxChargeMode.Manual,
-      );
+      await runCommands(commands, publisher, enabled, (location) => {
+        const currentMode = modes().get(location);
+        return currentMode === state.wallboxChargeMode.get(location)
+          ? currentMode
+          : WallboxChargeMode.Manual;
+      });
     } finally {
       this.running = false;
     }

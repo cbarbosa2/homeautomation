@@ -14,6 +14,27 @@ export class TaskScheduler {
   private scheduledTasks = new Map<string, TaskInfo>();
   private cronTasks = new Map<string, ScheduledTask>();
 
+  private wrapHandler(
+    name: string,
+    handler: () => Promise<void> | void,
+    preventOverlap = false,
+  ): () => Promise<void> {
+    let running = false;
+    return async () => {
+      if (preventOverlap && running) return;
+      running = true;
+      try {
+        logInfo(`🔄 Executing scheduled task: ${name}`);
+        await handler();
+        logInfo(`✅ Completed scheduled task: ${name}`);
+      } catch (error) {
+        logError(`❌ Error in scheduled task "${name}":`, error);
+      } finally {
+        running = false;
+      }
+    };
+  }
+
   /**
    * Schedule a task using cron expression
    * @param name - Unique name for the task
@@ -27,15 +48,7 @@ export class TaskScheduler {
   ): void {
     logInfo(`⏰ Scheduling task "${name}" with cron: ${cronExpression}`);
 
-    const cronHandler = async () => {
-      try {
-        logInfo(`🔄 Executing scheduled task: ${name}`);
-        await handler();
-        logInfo(`✅ Completed scheduled task: ${name}`);
-      } catch (error) {
-        logError(`❌ Error in scheduled task "${name}":`, error);
-      }
-    };
+    const cronHandler = this.wrapHandler(name, handler);
 
     this.stop(name);
     this.cronTasks.set(
@@ -69,20 +82,7 @@ export class TaskScheduler {
       `⏰ Scheduling task "${name}" every ${duration.total("seconds")} seconds`,
     );
 
-    let running = false;
-    const intervalHandler = async () => {
-      if (running) return;
-      running = true;
-      try {
-        logInfo(`🔄 Executing scheduled task: ${name}`);
-        await handler();
-        logInfo(`✅ Completed scheduled task: ${name}`);
-      } catch (error) {
-        logError(`❌ Error in scheduled task "${name}":`, error);
-      } finally {
-        running = false;
-      }
-    };
+    const intervalHandler = this.wrapHandler(name, handler, true);
 
     this.stop(name);
 
@@ -115,18 +115,17 @@ export class TaskScheduler {
    */
   async triggerTask(name: string): Promise<boolean> {
     const task = this.scheduledTasks.get(name);
-    if (task) {
-      logInfo(`🔄 Manually triggering task: ${name}`);
-      try {
-        await task.handler();
-        logInfo(`✅ Manually triggered task completed: ${name}`);
-        return true;
-      } catch (error) {
-        logError(`❌ Error manually triggering task "${name}":`, error);
-        return false;
-      }
+    if (!task) return false;
+
+    logInfo(`🔄 Manually triggering task: ${name}`);
+    try {
+      await task.handler();
+      logInfo(`✅ Manually triggered task completed: ${name}`);
+      return true;
+    } catch (error) {
+      logError(`❌ Error manually triggering task "${name}":`, error);
+      return false;
     }
-    return false;
   }
 
   /**

@@ -12,7 +12,16 @@ import {
   chargeModePolicy,
   validTelemetry,
   type ModePolicy,
+  type Supply,
 } from "./charge-mode-policy.ts";
+
+export interface PowerResources {
+  valid: boolean;
+  automatic: Location[];
+  measured: number;
+  installation: number;
+  solar: number;
+}
 
 export const LOCATIONS = [Location.Inside, Location.Outside];
 
@@ -52,7 +61,7 @@ export interface InputState {
 }
 
 /** Energy balance counts Manual consumption as household load. */
-export function powerResources(state: InputState) {
+export function powerResources(state: InputState): PowerResources {
   const automatic = LOCATIONS.filter(
     (l) => state.wallboxChargeMode.get(l) !== Mode.Manual,
   );
@@ -128,23 +137,45 @@ export function effectivePolicies(
     unrestricted += watts;
     remaining -= watts;
   }
+  if (unrestricted === 0) return policies;
+
   const projectedImport =
     (state.gridPower ?? Infinity) -
     resources.measured +
     unrestricted +
     Math.max(0, state.batteryPower ?? 0);
   for (const [l, policy] of policies) {
-    if (
-      unrestricted > 0 &&
-      (policy.supply === "solar" ||
-        (policy.supply === "battery" &&
-          state.wallboxChargeMode.get(l) !== Mode.Battery &&
-          state.wallboxChargeMode.get(l) !== Mode.Reserve)) &&
-      projectedImport > (policy.supply === "solar" ? 0 : 99)
-    )
+    const isSolar = policy.supply === "solar";
+    const isSpilloverBattery =
+      policy.supply === "battery" &&
+      state.wallboxChargeMode.get(l) !== Mode.Battery &&
+      state.wallboxChargeMode.get(l) !== Mode.Reserve;
+    if (!isSolar && !isSpilloverBattery) continue;
+
+    const maxImport = isSolar ? 0 : 99;
+    if (projectedImport > maxImport) {
       policies.set(l, { supply: "stopped", reason: "unrestricted-import" });
+    }
   }
   return policies;
+}
+
+function availableWattsForSupply(
+  supply: Supply | undefined,
+  remaining: number,
+  remainingSolar: number,
+  remainingSupport: number,
+): number {
+  switch (supply) {
+    case "unrestricted":
+      return remaining;
+    case "solar":
+      return Math.min(remaining, remainingSolar, remainingSupport);
+    case "battery":
+      return Math.min(remaining, remainingSupport);
+    default:
+      return 0;
+  }
 }
 
 /** Allocate each watt once, keeping installation and source constraints distinct. */
@@ -172,14 +203,12 @@ export function calculatePowerTargets(
       targets.set(l, undefined);
       continue;
     }
-    const available =
-      supply === "unrestricted"
-        ? remaining
-        : supply === "solar"
-          ? Math.min(remaining, remainingSolar, remainingSupport)
-          : supply === "battery"
-            ? Math.min(remaining, remainingSupport)
-            : 0;
+    const available = availableWattsForSupply(
+      supply,
+      remaining,
+      remainingSolar,
+      remainingSupport,
+    );
     const amps = wallboxAmps(l, state.wallboxVictronStatus.get(l), available);
     const watts = amps * SYSTEM_VOLTAGE;
     targets.set(l, amps);

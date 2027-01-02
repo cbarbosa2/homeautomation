@@ -26,7 +26,6 @@ const {
   JSONBIN_ID: jsonbinId,
 } = process.env;
 
-// MQTT Configuration
 export const MQTT_BROKER_URL = mqttBrokerUrl || "mqtt://localhost:1883";
 
 export const MQTT_USERNAME = mqttUsername || "";
@@ -35,7 +34,6 @@ export const MQTT_PASSWORD = mqttPassword || "";
 
 export const MQTT_CLIENT_ID = `${mqttClientId || "homeautomation"}-${systemClock().epochMilliseconds}`;
 
-// HTTP Configuration
 export const HTTP_TIMEOUT = Temporal.Duration.from({
   milliseconds: parseInt(httpTimeout || "30000", AUTO_DETECT_RADIX),
 });

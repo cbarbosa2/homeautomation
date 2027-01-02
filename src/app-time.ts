@@ -8,7 +8,7 @@ export const NIGHT_END = Temporal.PlainTime.from({ hour: 8, minute: 0 });
 
 export const systemClock: Clock = () => Temporal.Now.instant();
 
-export function appTime(instant: Temporal.Instant) {
+export function appTime(instant: Temporal.Instant): Temporal.ZonedDateTime {
   return instant.toZonedDateTimeISO(APP_TIME_ZONE);
 }
 

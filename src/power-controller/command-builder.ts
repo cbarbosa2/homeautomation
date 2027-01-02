@@ -103,93 +103,13 @@ export class CommandBuilder {
     const increases: PowerCommand[] = [];
     for (const [device, wanted] of desired) {
       const reservation = this.reservations.get(device) as Reservation;
-      let watts = wanted;
-      if (device !== "battery") {
-        const others = [...this.reservations].reduce(
-          (sum, [d, r]) =>
-            sum +
-            (d === device || d === "battery"
-              ? 0
-              : Math.max(
-                  0,
-                  r.watts -
-                    (state.wallboxChargeMode?.get(d) === Mode.Manual
-                      ? (state.wallboxPower.get(d) ?? 0)
-                      : 0),
-                )),
-          0,
-        );
-        const headroom = Math.max(
-          0,
-          (targets.sharedBudgetWatts ?? Infinity) - others,
-        );
-        watts = Math.min(wanted, headroom);
-        for (const constraint of targets.supplyConstraints ?? []) {
-          // Unrestricted requests still count against limited EVs' reservations,
-          // but are bounded themselves only by installation headroom.
-          if (targets.unrestrictedLocations?.includes(device)) continue;
-          if (!constraint.locations.includes(device)) continue;
-          const committed = constraint.locations.reduce(
-            (sum, l) =>
-              sum + (l === device ? 0 : (this.reservations.get(l)?.watts ?? 0)),
-            0,
-          );
-          watts = Math.min(watts, Math.max(0, constraint.watts - committed));
-        }
-        const amps = wallboxAmps(
-          device,
-          state.wallboxVictronStatus.get(device),
-          watts,
-        );
-        watts = amps * SYSTEM_VOLTAGE;
-      } else {
-        watts = Math.floor(watts);
-      }
+      const watts =
+        device === "battery"
+          ? wanted
+          : this.constrainWallboxWatts(device, wanted, state, targets);
       const destination = watts <= reservation.watts ? reductions : increases;
-      if (device === "battery") {
-        if (
-          watts !== state.batteryMaxChargePower ||
-          watts !== reservation.target
-        ) {
-          destination.push({
-            type: CommandType.BatteryMaxChargePower,
-            value: watts,
-          });
-        }
-      } else {
-        const currentType =
-          device === L.Inside
-            ? CommandType.InsideCurrent
-            : CommandType.OutsideCurrent;
-        const switchType =
-          device === L.Inside
-            ? CommandType.InsideStartStop
-            : CommandType.OutsideStartStop;
-        if (watts === 0) {
-          // Intent is sufficient to stop; missing power is not evidence of idle.
-          if (
-            reservation.target > 0 ||
-            state.wallboxStartStop?.get(device) !== 0 ||
-            state.wallboxVictronStatus.get(device) ===
-              WallboxStatus.StartCharging ||
-            isCharging(state.wallboxVictronStatus.get(device))
-          ) {
-            destination.push({ type: switchType, value: 0 });
-          }
-        } else {
-          const amps = watts / SYSTEM_VOLTAGE;
-          if (
-            watts !== reservation.target ||
-            state.wallboxSetCurrent?.get(device) !== amps
-          )
-            destination.push({ type: currentType, value: amps });
-          if (
-            !isCharging(state.wallboxVictronStatus.get(device)) &&
-            amps >= WALLBOX_MIN_START_AMPS
-          )
-            destination.push({ type: switchType, value: 1 });
-        }
-      }
+      this.appendCommands(device, watts, reservation, state, destination);
+
       if (watts !== reservation.target) {
         // Keep the first reduction timestamp while targets fluctuate. Device
         // settings and measured power can be refreshed on different ticks.
@@ -206,6 +126,135 @@ export class CommandBuilder {
     return [...reductions, ...increases];
   }
 
+  private otherWallboxesReservedWatts(device: L, state: SystemState): number {
+    let total = 0;
+    for (const [other, reservation] of this.reservations) {
+      if (other === device || other === "battery") continue;
+      const manualPower =
+        state.wallboxChargeMode?.get(other) === Mode.Manual
+          ? (state.wallboxPower.get(other) ?? 0)
+          : 0;
+      total += Math.max(0, reservation.watts - manualPower);
+    }
+    return total;
+  }
+
+  private constrainWallboxWatts(
+    device: L,
+    wanted: number,
+    state: SystemState,
+    targets: CalculatedTargetResults,
+  ): number {
+    const others = this.otherWallboxesReservedWatts(device, state);
+    const headroom = Math.max(
+      0,
+      (targets.sharedBudgetWatts ?? Infinity) - others,
+    );
+    let watts = Math.min(wanted, headroom);
+
+    for (const constraint of targets.supplyConstraints ?? []) {
+      // Unrestricted requests still count against limited EVs' reservations,
+      // but are bounded themselves only by installation headroom.
+      if (targets.unrestrictedLocations?.includes(device)) continue;
+      if (!constraint.locations.includes(device)) continue;
+      const committed = constraint.locations.reduce(
+        (sum, l) =>
+          sum + (l === device ? 0 : (this.reservations.get(l)?.watts ?? 0)),
+        0,
+      );
+      watts = Math.min(watts, Math.max(0, constraint.watts - committed));
+    }
+
+    const amps = wallboxAmps(
+      device,
+      state.wallboxVictronStatus.get(device),
+      watts,
+    );
+    return amps * SYSTEM_VOLTAGE;
+  }
+
+  private appendCommands(
+    device: Device,
+    watts: number,
+    reservation: Reservation,
+    state: SystemState,
+    destination: PowerCommand[],
+  ): void {
+    if (device === "battery") {
+      if (
+        watts !== state.batteryMaxChargePower ||
+        watts !== reservation.target
+      ) {
+        destination.push({
+          type: CommandType.BatteryMaxChargePower,
+          value: watts,
+        });
+      }
+      return;
+    }
+
+    const currentType =
+      device === L.Inside
+        ? CommandType.InsideCurrent
+        : CommandType.OutsideCurrent;
+    const switchType =
+      device === L.Inside
+        ? CommandType.InsideStartStop
+        : CommandType.OutsideStartStop;
+
+    if (watts === 0) {
+      // Intent is sufficient to stop; missing power is not evidence of idle.
+      if (
+        reservation.target > 0 ||
+        state.wallboxStartStop?.get(device) !== 0 ||
+        state.wallboxVictronStatus.get(device) ===
+          WallboxStatus.StartCharging ||
+        isCharging(state.wallboxVictronStatus.get(device))
+      ) {
+        destination.push({ type: switchType, value: 0 });
+      }
+      return;
+    }
+
+    const amps = watts / SYSTEM_VOLTAGE;
+    if (
+      watts !== reservation.target ||
+      state.wallboxSetCurrent?.get(device) !== amps
+    ) {
+      destination.push({ type: currentType, value: amps });
+    }
+    if (
+      !isCharging(state.wallboxVictronStatus.get(device)) &&
+      amps >= WALLBOX_MIN_START_AMPS
+    ) {
+      destination.push({ type: switchType, value: 1 });
+    }
+  }
+
+  private configuredSetting(
+    device: Device,
+    state: SystemState,
+  ): { setting: number | undefined; configured: number } {
+    if (device === "battery") {
+      const setting = state.batteryMaxChargePower;
+      const configured =
+        setting === undefined || setting < 0
+          ? MAX_BATTERY_CHARGE_POWER
+          : setting;
+      return { setting, configured };
+    }
+
+    const setting =
+      state.wallboxStartStop?.get(device) === 0
+        ? 0
+        : state.wallboxSetCurrent?.get(device);
+    const configured =
+      setting === undefined || setting < 0
+        ? (MAX_AMPS_PER_LOCATION.get(device) as number) * SYSTEM_VOLTAGE
+        : setting * SYSTEM_VOLTAGE;
+    return { setting, configured };
+  }
+
   private refreshReservation(device: Device, state: SystemState): void {
     const isBattery = device === "battery";
     const measured = Math.max(
@@ -214,17 +263,7 @@ export class CommandBuilder {
         ? (state.batteryPower ?? 0)
         : (state.wallboxPower.get(device) ?? 0),
     );
-    const setting = isBattery
-      ? state.batteryMaxChargePower
-      : state.wallboxStartStop?.get(device) === 0
-        ? 0
-        : state.wallboxSetCurrent?.get(device);
-    const configured =
-      setting === undefined || setting < 0
-        ? isBattery
-          ? MAX_BATTERY_CHARGE_POWER
-          : (MAX_AMPS_PER_LOCATION.get(device) as number) * SYSTEM_VOLTAGE
-        : setting * (isBattery ? 1 : SYSTEM_VOLTAGE);
+    const { setting, configured } = this.configuredSetting(device, state);
     const old = this.reservations.get(device);
     const paths = isBattery
       ? [CONTROL_PATHS.batteryMaxChargePower, CONTROL_PATHS.batteryPower]

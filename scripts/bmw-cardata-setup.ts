@@ -1,4 +1,3 @@
-import { chmod, readFile, writeFile } from "node:fs/promises";
 import { loadEnv } from "../src/load-env.ts";
 import {
   BMW_SOC_DESCRIPTORS,
@@ -6,6 +5,7 @@ import {
   bmwApi,
   saveBmwTokens,
 } from "../src/bmw-cardata/bmw-cardata.ts";
+import { updateEnvFile } from "./env-file.ts";
 
 loadEnv();
 
@@ -14,10 +14,15 @@ const clientId = BMW_CARDATA_CLIENT_ID?.trim();
 if (!clientId) throw new Error("Set BMW_CARDATA_CLIENT_ID in .env first");
 
 function base64url(bytes: Uint8Array): string {
-  return btoa(String.fromCharCode(...bytes))
-    .replaceAll("+", "-")
-    .replaceAll("/", "_")
-    .replaceAll("=", "");
+  return Buffer.from(bytes).toString("base64url");
+}
+
+function extractVehicleMappings(mappings: unknown): unknown {
+  if (Array.isArray(mappings)) return mappings;
+  if (mappings && typeof mappings === "object" && "vehicles" in mappings) {
+    return mappings.vehicles;
+  }
+  return [mappings];
 }
 
 const verifier = base64url(crypto.getRandomValues(new Uint8Array(32)));
@@ -93,11 +98,7 @@ if (!tokens) throw new Error("BMW authorization expired; run setup again");
 await saveBmwTokens(tokens);
 
 const mappings = await bmwApi(clientId, "/customers/vehicles/mappings");
-const mapped = Array.isArray(mappings)
-  ? mappings
-  : mappings && typeof mappings === "object" && "vehicles" in mappings
-    ? mappings.vehicles
-    : [mappings];
+const mapped = extractVehicleMappings(mappings);
 const primary = (mapped as { vin: string; mappingType: string }[]).filter(
   (item) => item?.mappingType === "PRIMARY",
 );
@@ -132,14 +133,8 @@ if (!containerId) {
 }
 if (!containerId) throw new Error("BMW did not return a container ID");
 
-let env = await readFile(".env", "utf8");
-for (const [key, value] of Object.entries({
+await updateEnvFile({
   BMW_CARDATA_VIN: vin,
   BMW_CARDATA_CONTAINER_ID: containerId,
-})) {
-  const lines = env.split("\n").filter((line) => !line.startsWith(`${key}=`));
-  env = `${lines.join("\n").trimEnd()}\n${key}=${value}\n`;
-}
-await writeFile(".env", env, { mode: 0o600 });
-await chmod(".env", 0o600);
+});
 console.log("BMW CarData setup complete. Restart the home automation service.");

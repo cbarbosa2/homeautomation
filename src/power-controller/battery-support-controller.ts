@@ -5,6 +5,8 @@ import { WallboxChargeMode, WallboxLocation as L } from "../globals.ts";
 import {
   MAX_AMPS_PER_LOCATION,
   MAX_BATTERY_DISCHARGE_POWER,
+  WALLBOX_MIN_CHARGE_AMPS,
+  WALLBOX_MIN_START_AMPS,
 } from "./power-constants.ts";
 import { SYSTEM_VOLTAGE } from "../utils/index.ts";
 import {
@@ -114,7 +116,7 @@ export class BatterySupportController {
         !this.retryAfter.has(l) &&
         validTelemetry(state) &&
         chargeModePolicy(state, l).supply === "battery" &&
-        (this.commands.get(l)?.watts ?? state.wallboxPower.get(l) ?? 0) > 0
+        this.hasActiveLoad(state, l)
       )
         this.powerStopCandidates.add(l);
     }
@@ -147,22 +149,70 @@ export class BatterySupportController {
     );
   }
 
-  private updateDischargeWatchdog(state: State): void {
-    this.failureStops.clear();
+  private hasActiveLoad(state: State, location: L): boolean {
+    return (
+      (this.commands.get(location)?.watts ??
+        state.wallboxPower.get(location) ??
+        0) > 0
+    );
+  }
+
+  private earliestObservation(state: State): Temporal.Instant | undefined {
     const gridAt = state.observedAt?.get(P.gridPower);
     const batteryAt = state.observedAt?.get(P.batteryPower);
-    if (!validTelemetry(state) || !gridAt || !batteryAt) {
+    if (!gridAt || !batteryAt) return undefined;
+    return Temporal.Instant.compare(gridAt, batteryAt) < 0 ? gridAt : batteryAt;
+  }
+
+  private gridImportTarget(
+    state: State,
+    policies: Map<L, ReturnType<typeof chargeModePolicy>>,
+    eligible: L[],
+    solarWatts: number,
+  ): number | undefined {
+    if (
+      [...policies.values()].some((p) => p.supply === "solar") &&
+      solarWatts >= WALLBOX_MIN_CHARGE_AMPS * SYSTEM_VOLTAGE
+    ) {
+      return 0;
+    }
+
+    if (eligible.every((l) => this.usesDischargeTarget(state, l))) {
+      return undefined;
+    }
+
+    return 99;
+  }
+
+  private isCommandConfirmed(state: State, l: L): boolean {
+    const command = this.commands.get(l);
+    if (!command || command.watts <= 0) return false;
+    return (
+      ["Ac/Power", "SetCurrent", "StartStop"].every((field) => {
+        const at = state.observedAt?.get(wallboxPath(l, field));
+        return (
+          at !== undefined && Temporal.Instant.compare(at, command.since) > 0
+        );
+      }) &&
+      state.wallboxStartStop?.get(l) === 1 &&
+      state.wallboxSetCurrent?.get(l) === command.watts / SYSTEM_VOLTAGE &&
+      isCharging(state.wallboxVictronStatus.get(l)) &&
+      (state.wallboxPower.get(l) ?? 0) > 0
+    );
+  }
+
+  private updateDischargeWatchdog(state: State): void {
+    this.failureStops.clear();
+    const observed = this.earliestObservation(state);
+    if (!validTelemetry(state) || !observed) {
       return;
     }
-    const observed =
-      Temporal.Instant.compare(gridAt, batteryAt) < 0 ? gridAt : batteryAt;
+
     for (const l of state.wallboxChargeMode.keys()) {
-      const active =
-        (this.commands.get(l)?.watts ?? state.wallboxPower.get(l) ?? 0) > 0;
       if (
         !this.usesDischargeTarget(state, l) ||
         chargeModePolicy(state, l).supply !== "battery" ||
-        !active ||
+        !this.hasActiveLoad(state, l) ||
         (state.batteryPower as number) < 0
       ) {
         this.noDischargeSince.delete(l);
@@ -192,9 +242,10 @@ export class BatterySupportController {
       batterySupportBlockedLocations: new Set(),
       batterySupportFailedLocations: new Set(),
     });
-    const signature = JSON.stringify(
-      [...state.wallboxChargeMode, ...ordinaryPolicies].map(([l, p]) => [l, p]),
-    );
+    const signature = JSON.stringify([
+      ...state.wallboxChargeMode,
+      ...ordinaryPolicies,
+    ]);
     if (!validTelemetry(state) || signature !== this.signature) {
       this.startup = undefined;
       this.response = undefined;
@@ -205,18 +256,8 @@ export class BatterySupportController {
     if (!validTelemetry(state)) return 0;
     if (!batteryDischargeAvailable(state) || !eligible.length) return 0;
 
-    const observations = [P.gridPower, P.batteryPower].map((p) =>
-      state.observedAt?.get(p),
-    );
-    if (observations.some((at) => at === undefined)) return 0;
-    const observed = observations.reduce((earliest, at) =>
-      Temporal.Instant.compare(
-        at as Temporal.Instant,
-        earliest as Temporal.Instant,
-      ) < 0
-        ? at
-        : earliest,
-    ) as Temporal.Instant;
+    const observed = this.earliestObservation(state);
+    if (!observed) return 0;
     const fresh =
       this.lastObservation === undefined ||
       Temporal.Instant.compare(observed, this.lastObservation) > 0;
@@ -226,14 +267,12 @@ export class BatterySupportController {
     const dischargeTarget = eligible.some((l) =>
       this.usesDischargeTarget(state, l),
     );
-    const target =
-      [...policies.values()].some((p) => p.supply === "solar") &&
-      resources.solar >= 7 * SYSTEM_VOLTAGE
-        ? 0
-        : dischargeTarget &&
-            !eligible.some((l) => !this.usesDischargeTarget(state, l))
-          ? undefined
-          : 99;
+    const target = this.gridImportTarget(
+      state,
+      policies,
+      eligible,
+      resources.solar,
+    );
     const commitments = builder.commitments();
     const committed = resources.automatic.reduce(
       (sum, l) =>
@@ -265,22 +304,6 @@ export class BatterySupportController {
         (this.commands.get(l)?.watts ?? 0) > 0 ||
         (state.wallboxPower.get(l) ?? 0) > 0,
     );
-    const commandConfirmed = (l: L): boolean => {
-      const command = this.commands.get(l);
-      if (!command || command.watts <= 0) return false;
-      return (
-        ["Ac/Power", "SetCurrent", "StartStop"].every((field) => {
-          const at = state.observedAt?.get(wallboxPath(l, field));
-          return (
-            at !== undefined && Temporal.Instant.compare(at, command.since) > 0
-          );
-        }) &&
-        state.wallboxStartStop?.get(l) === 1 &&
-        state.wallboxSetCurrent?.get(l) === command.watts / SYSTEM_VOLTAGE &&
-        isCharging(state.wallboxVictronStatus.get(l)) &&
-        (state.wallboxPower.get(l) ?? 0) > 0
-      );
-    };
     // A solar allocation or outstanding reservation may have prevented the
     // startup. Re-evaluate it against the now-confirmed total load.
     if (this.startup && this.commands.get(this.startup.location)?.watts === 0)
@@ -302,7 +325,7 @@ export class BatterySupportController {
     // to the full requested load. Always retain the entire startup window.
     if (
       this.startup &&
-      commandConfirmed(this.startup.location) &&
+      this.isCommandConfirmed(state, this.startup.location) &&
       (target === undefined || (state.gridPower as number) <= target)
     )
       this.startup = undefined;
@@ -351,7 +374,7 @@ export class BatterySupportController {
       return 0;
     }
     const pending = [...this.commands].some(
-      ([l, c]) => c.watts > 0 && !commandConfirmed(l),
+      ([l, c]) => c.watts > 0 && !this.isCommandConfirmed(state, l),
     );
     // Keep unconfirmed reduction peaks reserved. Confirmed current settings can
     // draw less than nominal 240 V watts without blocking subsequent increases.
@@ -371,7 +394,9 @@ export class BatterySupportController {
         ? candidate
         : undefined;
     const increment =
-      location !== undefined ? 10 * SYSTEM_VOLTAGE : SYSTEM_VOLTAGE;
+      location !== undefined
+        ? WALLBOX_MIN_START_AMPS * SYSTEM_VOLTAGE
+        : SYSTEM_VOLTAGE;
     // Add one amp to the reserved current, not voltage-dependent measured watts.
     const next = Math.min(
       resources.installation,

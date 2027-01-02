@@ -144,7 +144,6 @@ export const METRICS = {
       title: "Outside Wallbox Power",
       description: "Outside wallbox power in watts",
     },
-    // status of wallboxes
     ESS_WALLBOX_INSIDE_STATUS: {
       name: "ess_wallbox_inside_status",
       title: "Inside Victron Wallbox Status",
