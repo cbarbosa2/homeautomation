@@ -80,6 +80,7 @@
       .charger-name { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin: 0; font-size: 13px; font-weight: 600; }
       .priority-badge { padding: 1px 7px; border-radius: 5px; background: var(--green-light); color: var(--green); font-size: 10px; font-weight: 600; }
       .vehicle { display: flex; flex-wrap: wrap; gap: 3px 8px; font-size: 12px; color: var(--muted); margin-top: 3px; }
+      .vehicle span:empty { display: none; }
       #bmw-soc, #tesla-soc { font-weight: 600; color: var(--text); }
       .mode-controls { display: flex; gap: 8px; }
       select { min-width: 130px; max-width: 100%; color: var(--text); background: #fafbf8; border: 1px solid #d7ded3; border-radius: 9px; padding: 6px 28px 6px 10px; }
@@ -95,14 +96,6 @@
       .section-note { padding: 10px 20px; border-top: 1px solid var(--line); background: #fcfdfa; color: var(--muted); font-size: 12px; }
       .section-note p + button { margin-top: 10px; }
       .schedule-label { color: var(--muted); font-size: 11px; letter-spacing: .08em; text-transform: uppercase; white-space: nowrap; }
-      .task-list { list-style: none; margin: 0; padding: 0; }
-      .task-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(120px, .55fr) 96px; gap: 16px; align-items: center; padding: 9px 20px; border-top: 1px solid var(--line); }
-      .task-name { font-weight: 500; font-size: 13px; overflow-wrap: anywhere; }
-      .task-schedule { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
-      .task-row .feedback { grid-column: 1 / -1; }
-      .task-row .button { padding: 5px 10px; }
-      .empty-state { padding: 14px 20px; border-top: 1px solid var(--line); color: var(--muted); font-size: 13px; }
-      .empty-state .button { margin-top: 12px; }
       .solar-chart { padding: 0 20px 14px; }
       .solar-legend { display: flex; flex-wrap: wrap; gap: 6px 18px; margin-bottom: 12px; font-size: 11px; color: var(--muted); }
       .solar-key::before { content: ""; display: inline-block; width: 9px; height: 9px; margin-right: 5px; border-radius: 2px; background: var(--green); }
@@ -150,10 +143,6 @@
         .mode-controls select { flex: 1; min-width: 0; }
         .charger-row > .feedback { grid-column: 1 / -1; }
         .section-note { padding: 10px 16px; font-size: 11px; }
-        .task-row { padding: 10px 16px; grid-template-columns: minmax(0, 1fr) 86px; gap: 3px 12px; }
-        .task-row .button { grid-column: 2; grid-row: 1 / 3; }
-        .task-schedule { grid-column: 1; }
-        .empty-state { padding: 12px 16px; }
       }
       @media (prefers-reduced-motion: no-preference) {
         .battery-fill { transition: width .5s ease; }
@@ -191,13 +180,13 @@
         <div class="section-header"><div><h2 id="charging-title">Charging</h2></div></div>
         <form id="inside-form" class="charger-row">
           <span class="charger-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M7 3h10v18H7zM10 6h4M10 17l3-5h-3l3-5" /></svg></span>
-          <div><h3 class="charger-name"><label for="inside-mode">Inside</label><span id="inside-priority" class="priority-badge" title="First in line for available power when eligible" hidden>Priority</span></h3><p class="vehicle"><span>BMW i3</span><span id="bmw-soc">Loading SOC…</span></p><p id="bmw-observed" class="subtitle"></p><p id="inside-status" class="subtitle" role="status">Loading status…</p></div>
+          <div><h3 class="charger-name"><label for="inside-mode">Inside</label><span id="inside-priority" class="priority-badge" title="First in line for available power when eligible" hidden>Priority</span></h3><p class="vehicle"><span>BMW i3</span><span id="bmw-soc">Loading SOC…</span><span id="bmw-observed"></span></p><p id="inside-status" class="subtitle" role="status">Loading status…</p></div>
           <div class="mode-controls"><select id="inside-mode" name="mode" disabled><option value="1">Manual</option><option value="2">Sun</option><option value="3">Reserve</option><option value="4">Battery</option><option value="5">Night</option><option value="6">Max</option></select><button class="button button-primary" type="submit" aria-label="Set inside mode and priority" disabled>Set</button></div>
           <p id="inside-feedback" class="feedback" role="status"></p>
         </form>
         <form id="outside-form" class="charger-row">
           <span class="charger-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M7 3h10v18H7zM10 6h4M10 17l3-5h-3l3-5" /></svg></span>
-          <div><h3 class="charger-name"><label for="outside-mode">Outside</label><span id="outside-priority" class="priority-badge" title="First in line for available power when eligible" hidden>Priority</span></h3><p class="vehicle"><span>Tesla</span><span id="tesla-soc">Loading SOC…</span></p><p id="tesla-observed" class="subtitle"></p><p id="outside-status" class="subtitle" role="status">Loading status…</p></div>
+          <div><h3 class="charger-name"><label for="outside-mode">Outside</label><span id="outside-priority" class="priority-badge" title="First in line for available power when eligible" hidden>Priority</span></h3><p class="vehicle"><span>Tesla</span><span id="tesla-soc">Loading SOC…</span><span id="tesla-observed"></span></p><p id="outside-status" class="subtitle" role="status">Loading status…</p></div>
           <div class="mode-controls"><select id="outside-mode" name="mode" disabled><option value="1">Manual</option><option value="2">Sun</option><option value="3">Reserve</option><option value="4">Battery</option><option value="5">Night</option><option value="6">Max</option></select><button class="button button-primary" type="submit" aria-label="Set outside mode and priority" disabled>Set</button></div>
           <p id="outside-feedback" class="feedback" role="status"></p>
         </form>
@@ -215,11 +204,6 @@
         </div>
       </section>
 
-      <section class="panel" aria-labelledby="automation-title">
-        <div class="section-header"><div><h2 id="automation-title">Automation</h2></div><span class="schedule-label">Cron · UTC</span></div>
-        <div id="tasks-state" class="empty-state"><p id="tasks-status" role="status">Loading scheduled jobs…</p><button id="retry-tasks" class="button" type="button" hidden>Retry loading jobs</button></div>
-        <ul id="tasks" class="task-list" hidden></ul>
-      </section>
       <footer><nav aria-label="Service links"><a href="/metrics">Metrics</a><a href="/health">Health check</a></nav><span class="build">Build · __BUILD_TIMESTAMP__</span></footer>
     </main>
 
@@ -346,7 +330,7 @@
           byId("bmw-soc").textContent = isPercent(value?.percent) ? `${percentFormat.format(value.percent)}% SOC` : "SOC unavailable";
           // Date converts the external ISO timestamp only at this display boundary.
           byId("bmw-observed").textContent = value?.observedAt
-            ? `BMW reading · ${lisbonFormat.format(new Date(value.observedAt))}`
+            ? lisbonFormat.format(new Date(value.observedAt))
             : "";
         } catch (_) {
           byId("bmw-soc").textContent = "SOC unavailable";
@@ -362,7 +346,7 @@
           byId("tesla-soc").textContent = isPercent(value?.percent) ? `${percentFormat.format(value.percent)}% SOC` : "SOC unavailable";
           // Date converts the external ISO timestamp only at this display boundary.
           byId("tesla-observed").textContent = value?.observedAt
-            ? `Tesla reading · ${lisbonFormat.format(new Date(value.observedAt))}`
+            ? lisbonFormat.format(new Date(value.observedAt))
             : "";
         } catch (_) {
           byId("tesla-soc").textContent = "SOC unavailable";
@@ -532,61 +516,6 @@
         }
       }
 
-      async function triggerTask(taskName, button, status) {
-        button.disabled = true;
-        button.textContent = "Running…";
-        feedback(status, "Running…");
-        try {
-          const result = await requestJson("/api/trigger", { taskName });
-          if (!result.success) throw new Error(result.error || "Task failed");
-          feedback(status, "Run completed successfully.", "success");
-        } catch (_) {
-          feedback(status, "Run could not be confirmed. Check service logs before retrying.", "error");
-        } finally {
-          button.disabled = false;
-          button.textContent = "Run now";
-        }
-      }
-
-      async function loadTasks() {
-        byId("retry-tasks").hidden = true;
-        byId("tasks-state").hidden = false;
-        byId("tasks-status").textContent = "Loading scheduled jobs…";
-        try {
-          const tasks = (await requestJson("/api/tasks")).filter((task) => task.type !== "interval");
-          const list = byId("tasks");
-          list.replaceChildren();
-          for (const task of tasks) {
-            const row = document.createElement("li");
-            row.className = "task-row";
-            const name = document.createElement("span");
-            name.className = "task-name";
-            name.textContent = task.name;
-            const schedule = document.createElement("span");
-            schedule.className = "task-schedule";
-            schedule.textContent = task.schedule;
-            const button = document.createElement("button");
-            button.type = "button";
-            button.className = "button";
-            button.textContent = "Run now";
-            button.setAttribute("aria-label", `Run ${task.name} now`);
-            const status = document.createElement("p");
-            status.className = "feedback";
-            status.setAttribute("role", "status");
-            button.addEventListener("click", () => triggerTask(task.name, button, status));
-            row.append(name, schedule, button, status);
-            list.append(row);
-          }
-          list.hidden = tasks.length === 0;
-          byId("tasks-state").hidden = tasks.length > 0;
-          byId("tasks-status").textContent = "No scheduled jobs.";
-        } catch (_) {
-          byId("tasks").hidden = true;
-          byId("tasks-status").textContent = "Could not load scheduled jobs.";
-          byId("retry-tasks").hidden = false;
-        }
-      }
-
       for (const location of locations) {
         byId(`${location.toLowerCase()}-form`).addEventListener("submit", (event) => {
           event.preventDefault();
@@ -594,14 +523,12 @@
         });
       }
       byId("retry-modes").addEventListener("click", loadChargeModes);
-      byId("retry-tasks").addEventListener("click", loadTasks);
       loadSolarForecasts();
       loadBattery();
       loadChargeModes();
       loadWallboxStatus();
       loadBmwSoc();
       loadTeslaSoc();
-      loadTasks();
     </script>
   </body>
 </html>

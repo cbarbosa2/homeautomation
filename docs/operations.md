@@ -66,8 +66,7 @@ With the default port:
 The health endpoint returns `OK`; it does not verify MQTT connectivity or external services. Metrics include process metrics, MQTT message counts and connection status, errors, and device/energy telemetry. Charge-mode gauges use 1=Manual, 2=Sun, 3=Reserve, 4=Battery, 5=Night and 6=Max. Definitions are in [metrics.ts](../src/prometheus/metrics.ts); registration is in [prometheus.ts](../src/prometheus/prometheus.ts).
 
 The Home Energy dashboard displays current home battery SOC and minimum SOC,
-wallbox mode controls, BMW SOC, and a compact list of scheduled jobs. Job cron
-expressions are shown in UTC. `GET /api/battery` returns
+wallbox mode controls, vehicle SOC, and daily solar forecasts. `GET /api/battery` returns
 `{ "soc": 72, "minSoc": 30, "discharge": { "state": "available", "reason": "SOC is above minimum SOC + 4 percentage points; discharge is assumed available. Charging remains subject to mode and power limits." } }`.
 SOC values come from validated control telemetry, with each value
 independently `null` when missing, invalid, disconnected, or more than 60 seconds
