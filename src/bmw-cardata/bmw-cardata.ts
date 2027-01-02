@@ -1,6 +1,6 @@
 import { chmod, readFile, rename, writeFile } from "node:fs/promises";
 import { Temporal } from "../temporal.ts";
-import { systemClock } from "../lisbon-clock.ts";
+import { systemClock } from "../app-time.ts";
 
 export const BMW_SOC_DESCRIPTORS = [
   "vehicle.drivetrain.electricEngine.charging.level",

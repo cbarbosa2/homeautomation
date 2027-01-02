@@ -1,4 +1,4 @@
-import type { Clock } from "../lisbon-clock.ts";
+import type { Clock } from "../app-time.ts";
 import { Temporal } from "../temporal.ts";
 import { CONTROL_PATHS as P, wallboxPath } from "../device-topics.ts";
 import { WallboxChargeMode, WallboxLocation as L } from "../globals.ts";

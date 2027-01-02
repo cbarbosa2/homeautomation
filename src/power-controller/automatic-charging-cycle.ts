@@ -1,6 +1,6 @@
 import { WallboxChargeMode, type WallboxLocation } from "../globals.ts";
 import type { VehicleSoc } from "../bmw-cardata/bmw-cardata.ts";
-import { type Clock, lisbonTime, timeUntilMorning } from "../lisbon-clock.ts";
+import { appTime, type Clock, timeUntilMorning } from "../app-time.ts";
 import type { MqttClient } from "../mqtt-client.ts";
 import { CommandBuilder, type SystemState } from "./command-builder.ts";
 import {
@@ -75,7 +75,7 @@ export class AutomaticChargingCycle {
         insideVehicleSOC,
         preferredWallboxLocation: this.dependencies.preference(),
         wallboxChargeMode: new Map(modes()),
-        timeOfDay: lisbonTime(now).toPlainTime(),
+        timeOfDay: appTime(now).toPlainTime(),
         remainingNight: timeUntilMorning(now),
       };
       this.assumedCharged.evaluate(state);

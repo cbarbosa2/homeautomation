@@ -1,5 +1,5 @@
 import { DeviceTelemetry } from "../device-telemetry.ts";
-import { systemClock } from "../lisbon-clock.ts";
+import { systemClock } from "../app-time.ts";
 import { VICTRON_PORTAL_ID } from "../constants.ts";
 import { wallboxPath } from "../device-topics.ts";
 import { test } from "node:test";

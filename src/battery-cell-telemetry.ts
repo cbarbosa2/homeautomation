@@ -1,5 +1,5 @@
 import { BATTERY_CELL_PATHS } from "./device-topics.ts";
-import { type Clock, systemClock } from "./lisbon-clock.ts";
+import { type Clock, systemClock } from "./app-time.ts";
 import { Temporal } from "./temporal.ts";
 import { finite } from "./utils/index.ts";
 

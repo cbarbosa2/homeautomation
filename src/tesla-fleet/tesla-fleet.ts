@@ -1,6 +1,6 @@
 import { chmod, readFile, rename, writeFile } from "node:fs/promises";
 import { Temporal } from "../temporal.ts";
-import { systemClock } from "../lisbon-clock.ts";
+import { systemClock } from "../app-time.ts";
 
 export const TESLA_AUTH_URL = "https://auth.tesla.com/oauth2/v3/authorize";
 export const TESLA_TOKEN_URL =

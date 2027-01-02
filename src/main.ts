@@ -6,7 +6,7 @@ import { PrometheusMetrics } from "./prometheus/prometheus.ts";
 import { HttpServer } from "./http-server.ts";
 import { CONTROL_PATHS } from "./device-topics.ts";
 import { DeviceTelemetry } from "./device-telemetry.ts";
-import { systemClock } from "./lisbon-clock.ts";
+import { systemClock } from "./app-time.ts";
 import {
   CONTROL_PATH,
   POWER_CONTROL_ENABLED,

@@ -5,7 +5,7 @@ import {
 } from "node:assert/strict";
 import { SetSocLimitTask, calculateEveningSOC } from "./set-soc-limit-task.ts";
 import { Temporal } from "../temporal.ts";
-import { timeUntilMorning } from "../lisbon-clock.ts";
+import { timeUntilMorning } from "../app-time.ts";
 import { SolarForecasts } from "../solar-forecasts/solar-forecasts.ts";
 
 test("hours to Lisbon morning round up actual elapsed time across DST", () => {

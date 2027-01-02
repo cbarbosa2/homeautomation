@@ -1,4 +1,4 @@
-import { type Clock, systemClock } from "./lisbon-clock.ts";
+import { type Clock, systemClock } from "./app-time.ts";
 import { Temporal } from "./temporal.ts";
 import { WallboxLocation as L, type WallboxStatus } from "./globals.ts";
 import {

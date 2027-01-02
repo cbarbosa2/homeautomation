@@ -7,7 +7,7 @@ import {
   SHELLY_TOPIC,
 } from "./device-topics.ts";
 import type { WallboxLocation } from "./globals.ts";
-import type { Clock } from "./lisbon-clock.ts";
+import type { Clock } from "./app-time.ts";
 import type { MqttClient } from "./mqtt-client.ts";
 import type { PrometheusMetrics } from "./prometheus/prometheus.ts";
 import { finite } from "./utils/index.ts";

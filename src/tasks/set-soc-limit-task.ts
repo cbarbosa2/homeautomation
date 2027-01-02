@@ -1,11 +1,21 @@
 import { VICTRON_PORTAL_ID } from "../constants.ts";
-import { type Clock, lisbonTime, timeUntilMorning } from "../lisbon-clock.ts";
+import {
+  APP_TIME_ZONE,
+  appTime,
+  type Clock,
+  NIGHT_END,
+  NIGHT_START,
+  timeUntilMorning,
+} from "../app-time.ts";
 import type { MqttClient } from "../mqtt-client.ts";
 import { Temporal } from "../temporal.ts";
 import { finite, kwhToSoc } from "../utils/index.ts";
 
+const EVENING_SOC_ADJUSTMENT_TIME = NIGHT_START.add({ minutes: 1 });
+const POST_MIDNIGHT_RETRY_END = NIGHT_END.subtract({ minutes: 1 });
+
 export function seasonalFloorSoc(instant: Temporal.Instant): number {
-  const today = lisbonTime(instant);
+  const today = appTime(instant);
   return today.month < 3 ||
     today.month > 10 ||
     (today.month === 10 && today.day >= 15)
@@ -43,17 +53,16 @@ export interface FullChargeTargetStatus {
 }
 
 function isOvernightSocWindow(instant: Temporal.Instant): boolean {
-  const local = lisbonTime(instant);
+  const timeOfDay = appTime(instant).toPlainTime();
   return (
-    local.hour < 8 ||
-    local.hour > 22 ||
-    (local.hour === 22 && local.minute >= 1)
+    Temporal.PlainTime.compare(timeOfDay, EVENING_SOC_ADJUSTMENT_TIME) >= 0 ||
+    Temporal.PlainTime.compare(timeOfDay, NIGHT_END) < 0
   );
 }
 
 function overnightTargetDate(instant: Temporal.Instant): Temporal.PlainDate {
-  const local = lisbonTime(instant);
-  return local.hour >= 22
+  const local = appTime(instant);
+  return Temporal.PlainTime.compare(local.toPlainTime(), NIGHT_START) >= 0
     ? local.toPlainDate().add({ days: 1 })
     : local.toPlainDate();
 }
@@ -168,7 +177,7 @@ export class SetSocLimitTask {
     const rawSoc = this.readSoc();
     const soc = finite(rawSoc) && rawSoc >= 0 && rawSoc <= 100 ? rawSoc : 10;
     const wattHours = this.readForecast(
-      targetDate ?? lisbonTime(now).toPlainDate().add({ days: 1 }),
+      targetDate ?? appTime(now).toPlainDate().add({ days: 1 }),
       now,
     );
     if (!finite(wattHours) || wattHours < 0) {
@@ -186,7 +195,7 @@ export class SetSocLimitTask {
     return true;
   }
 
-  /** Called each UTC minute; all decisions are made using Lisbon civil time. */
+  /** Called each UTC minute; all decisions are made using app civil time. */
   public async tick(): Promise<void> {
     const instant = this.clock();
     const minute = instant.round({
@@ -195,20 +204,23 @@ export class SetSocLimitTask {
     });
     if (Temporal.Instant.compare(minute, this.lastMinute) <= 0) return;
     this.lastMinute = minute;
-    const now = lisbonTime(instant);
+    const now = appTime(instant);
     if (
       this.pending &&
       Temporal.Instant.compare(minute, this.pending.retryUntil) > 0
     ) {
       this.pending = undefined;
     }
-    if (now.hour === 8 && now.minute === 0) {
+    if (now.hour === NIGHT_END.hour && now.minute === NIGHT_END.minute) {
       this.pending = undefined;
       this.fullChargeActive = undefined;
       await this.executeInMorning();
       return;
     }
-    if (now.hour === 22 && now.minute === 1) {
+    if (
+      now.hour === EVENING_SOC_ADJUSTMENT_TIME.hour &&
+      now.minute === EVENING_SOC_ADJUSTMENT_TIME.minute
+    ) {
       const targetDate = now.toPlainDate().add({ days: 1 });
       if (this.targetFullCharge) {
         if (this.isAtFullSoc()) {
@@ -253,7 +265,7 @@ export class SetSocLimitTask {
   ): void {
     const normalRetryUntil = targetDate
       .toZonedDateTime({
-        timeZone: "Europe/Lisbon",
+        timeZone: APP_TIME_ZONE,
         plainTime: Temporal.PlainTime.from({ hour: 0, minute: 1 }),
       })
       .toInstant();
@@ -265,8 +277,8 @@ export class SetSocLimitTask {
         targetDate,
         retryUntil: targetDate
           .toZonedDateTime({
-            timeZone: "Europe/Lisbon",
-            plainTime: Temporal.PlainTime.from({ hour: 7, minute: 59 }),
+            timeZone: APP_TIME_ZONE,
+            plainTime: POST_MIDNIGHT_RETRY_END,
           })
           .toInstant(),
         retryAt: minute,

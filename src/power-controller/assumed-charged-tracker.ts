@@ -3,7 +3,7 @@ import {
   WallboxLocation as L,
   WallboxStatus as Status,
 } from "../globals.ts";
-import type { Clock } from "../lisbon-clock.ts";
+import type { Clock } from "../app-time.ts";
 import { logInfo } from "../logger.ts";
 import { Temporal } from "../temporal.ts";
 import { finite } from "../utils/index.ts";

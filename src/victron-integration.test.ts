@@ -10,7 +10,7 @@ import {
 } from "node:assert/strict";
 import { VICTRON_INSTALLATION_ID, VICTRON_PORTAL_ID } from "./constants.ts";
 import { recordingTelemetry } from "./device-telemetry-fixture.test.ts";
-import { systemClock } from "./lisbon-clock.ts";
+import { systemClock } from "./app-time.ts";
 import { globals, WallboxChargeMode, WallboxLocation } from "./globals.ts";
 import { SetSocLimitTask } from "./tasks/set-soc-limit-task.ts";
 import { SolarForecasts } from "./solar-forecasts/solar-forecasts.ts";

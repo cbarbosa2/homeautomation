@@ -1,5 +1,5 @@
 import { Temporal } from "../temporal.ts";
-import { type Clock, lisbonTime } from "../lisbon-clock.ts";
+import { appTime, type Clock } from "../app-time.ts";
 import { METRICS } from "../prometheus/metrics.ts";
 import type { PrometheusMetrics } from "../prometheus/prometheus.ts";
 
@@ -86,7 +86,7 @@ export class SolarForecasts {
   }
 
   display(at: Temporal.Instant): ForecastDisplay {
-    const today = lisbonTime(at).toPlainDate();
+    const today = appTime(at).toPlainDate();
     return {
       updatedAt: {
         forecastSolar: this.forecastSolar?.fetchedAt ?? null,
@@ -152,7 +152,7 @@ export class SolarForecasts {
 
     const fetchedAt = this.dependencies.clock();
     this.forecastSolar = { values, fetchedAt };
-    const today = lisbonTime(fetchedAt).toPlainDate();
+    const today = appTime(fetchedAt).toPlainDate();
     this.publishMetrics(
       Array.from(
         { length: 4 },
@@ -163,7 +163,7 @@ export class SolarForecasts {
   }
 
   private async refreshVictron(): Promise<void> {
-    const midnight = lisbonTime(this.dependencies.clock()).startOfDay();
+    const midnight = appTime(this.dependencies.clock()).startOfDay();
     const start = Math.floor(midnight.epochMilliseconds / 1000);
     const end = Math.floor(midnight.add({ days: 4 }).epochMilliseconds / 1000);
     const response = await this.dependencies.fetch(
@@ -193,7 +193,7 @@ export class SolarForecasts {
         continue;
 
       try {
-        const date = lisbonTime(
+        const date = appTime(
           Temporal.Instant.fromEpochMilliseconds(timestamp),
         ).toPlainDate();
         values.set(date.toString(), Math.floor(energy));

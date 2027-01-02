@@ -1,5 +1,5 @@
 import { Temporal } from "./temporal.ts";
-import { systemClock } from "./lisbon-clock.ts";
+import { systemClock } from "./app-time.ts";
 import { readVictronConfig } from "./victron-config.ts";
 import { parseControlPath } from "./control-path.ts";
 

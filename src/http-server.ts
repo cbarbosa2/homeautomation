@@ -18,7 +18,7 @@ import {
   TESLA_PUBLIC_KEY_FILE,
 } from "./tesla-fleet/tesla-fleet.ts";
 import { CONTROL_PATHS, wallboxPath } from "./device-topics.ts";
-import { lisbonTime, systemClock } from "./lisbon-clock.ts";
+import { APP_TIME_ZONE, appTime, systemClock } from "./app-time.ts";
 
 import type { BatteryDischargeStatus } from "./power-controller/battery-support-controller.ts";
 import type { FullChargeTargetStatus } from "./tasks/set-soc-limit-task.ts";
@@ -460,7 +460,7 @@ export class HttpServer {
 
   private handleGetSolarForecasts(): Response {
     const at = systemClock();
-    const today = lisbonTime(at).toPlainDate();
+    const today = appTime(at).toPlainDate();
     const display = this.readForecastDisplay?.(at) ?? {
       updatedAt: { forecastSolar: null, victron: null },
       days: Array.from({ length: 4 }, (_, index) => ({
@@ -472,7 +472,7 @@ export class HttpServer {
 
     return Response.json(
       {
-        timeZone: "Europe/Lisbon",
+        timeZone: APP_TIME_ZONE,
         updatedAt: {
           forecastSolar: display.updatedAt.forecastSolar?.toString() ?? null,
           victron: display.updatedAt.victron?.toString() ?? null,

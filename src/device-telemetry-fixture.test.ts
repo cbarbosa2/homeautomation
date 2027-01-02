@@ -1,6 +1,6 @@
 import { DeviceTelemetry } from "./device-telemetry.ts";
 import { VICTRON_PORTAL_ID } from "./constants.ts";
-import { systemClock, type Clock } from "./lisbon-clock.ts";
+import { systemClock, type Clock } from "./app-time.ts";
 import type { PrometheusMetrics } from "./prometheus/prometheus.ts";
 import { ok } from "node:assert/strict";
 

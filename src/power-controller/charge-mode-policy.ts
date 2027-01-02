@@ -1,4 +1,4 @@
-import { Temporal } from "../temporal.ts";
+import { isNight, NIGHT_END } from "../app-time.ts";
 import { WallboxChargeMode as Mode, WallboxLocation as L } from "../globals.ts";
 import { finite } from "../utils/index.ts";
 import { canCharge } from "./wallbox-policy.ts";
@@ -63,9 +63,7 @@ export function chargeModePolicy(state: InputState, location: L): ModePolicy {
   )
     return result("stopped", "bmw-limit");
 
-  const night =
-    Temporal.PlainTime.compare(state.timeOfDay, "22:00") >= 0 ||
-    Temporal.PlainTime.compare(state.timeOfDay, "08:00") < 0;
+  const night = isNight(state.timeOfDay);
   if (mode === Mode.Max || (mode === Mode.Night && night))
     return result("unrestricted", "maximum");
   if (!validTelemetry(state)) return result("stopped", "telemetry");
@@ -85,7 +83,7 @@ export function chargeModePolicy(state: InputState, location: L): ModePolicy {
       dischargeAvailable ? "battery" : "solar",
       dischargeAvailable ? "battery" : "discharge-floor",
     );
-  let remaining = state.remainingNight ?? state.timeOfDay.until("08:00");
+  let remaining = state.remainingNight ?? state.timeOfDay.until(NIGHT_END);
   if (remaining.sign < 0) remaining = remaining.add({ hours: 24 });
   if (
     mode === Mode.Reserve &&
