@@ -4,10 +4,11 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="theme-color" content="#f5f6f2" />
+    <meta name="referrer" content="no-referrer" />
     <title>Home Energy</title>
     <link rel="icon" type="image/png" sizes="32x32" href="/favicon.png?v=bcfddce63617" />
     <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png?v=bcfddce63617" />
-    <link rel="manifest" href="/site.webmanifest?v=bcfddce63617" />
+    <link rel="manifest" href="__MANIFEST_HREF__" />
     <style>
       :root {
         color-scheme: light;
@@ -83,6 +84,7 @@
       .vehicle span:empty { display: none; }
       #bmw-soc, #tesla-soc { font-weight: 600; color: var(--text); }
       .mode-controls { display: flex; gap: 8px; }
+      .mode-pill { display: inline-flex; align-items: center; padding: 5px 11px; border: 1px solid #d7ded3; border-radius: 9px; background: #fafbf8; color: var(--text); font-weight: 550; font-size: 12px; white-space: nowrap; }
       select { min-width: 130px; max-width: 100%; color: var(--text); background: #fafbf8; border: 1px solid #d7ded3; border-radius: 9px; padding: 6px 28px 6px 10px; }
       .button { border: 1px solid #d7ded3; background: white; color: var(--text); border-radius: 9px; padding: 6px 12px; font-weight: 550; font-size: 12px; line-height: 1.5; white-space: nowrap; min-height: 32px; }
       .button:hover:not(:disabled) { background: #f0f5ec; border-color: #adbfaa; }
@@ -140,6 +142,7 @@
         .charger-row { padding: 12px 16px; grid-template-columns: 28px minmax(0, 1fr); gap: 8px 10px; }
         .charger-icon { height: 28px; }
         .mode-controls { grid-column: 1 / -1; }
+        .mode-pill { grid-column: 2; justify-self: start; }
         .mode-controls select { flex: 1; min-width: 0; }
         .charger-row > .feedback { grid-column: 1 / -1; }
         .section-note { padding: 10px 16px; font-size: 11px; }
@@ -178,18 +181,20 @@
 
       <section class="panel" aria-labelledby="charging-title">
         <div class="section-header"><div><h2 id="charging-title">Charging</h2></div></div>
-        <form id="inside-form" class="charger-row">
+        <!-- CONTROL_ONLY_START --><form id="inside-form" class="charger-row"><!-- CONTROL_ONLY_END --><!-- READONLY_ONLY_START --><div class="charger-row"><!-- READONLY_ONLY_END -->
           <span class="charger-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M7 3h10v18H7zM10 6h4M10 17l3-5h-3l3-5" /></svg></span>
-          <div><h3 class="charger-name"><label for="inside-mode">Inside</label><span id="inside-priority" class="priority-badge" title="First in line for available power when eligible" hidden>Priority</span></h3><p class="vehicle"><span>BMW i3</span><span id="bmw-soc">Loading SOC…</span><span id="bmw-observed"></span></p><p id="inside-status" class="subtitle" role="status">Loading status…</p></div>
-          <div class="mode-controls"><select id="inside-mode" name="mode" disabled><option value="1">Manual</option><option value="2">Sun</option><option value="3">Reserve</option><option value="4">Battery</option><option value="5">Night</option><option value="6">Max</option></select><button class="button button-primary" type="submit" aria-label="Set inside mode and priority" disabled>Set</button></div>
+          <div><h3 class="charger-name"><!-- CONTROL_ONLY_START --><label for="inside-mode">Inside</label><!-- CONTROL_ONLY_END --><!-- READONLY_ONLY_START --><span>Inside</span><!-- READONLY_ONLY_END --><span id="inside-priority" class="priority-badge" title="First in line for available power when eligible" hidden>Priority</span></h3><p class="vehicle"><span>BMW i3</span><span id="bmw-soc">Loading SOC…</span><span id="bmw-observed"></span></p><p id="inside-status" class="subtitle" role="status">Loading status…</p></div>
+          <!-- CONTROL_ONLY_START --><div class="mode-controls"><select id="inside-mode" name="mode" disabled><option value="1">Manual</option><option value="2">Sun</option><option value="3">Reserve</option><option value="4">Battery</option><option value="5">Night</option><option value="6">Max</option></select><button class="button button-primary" type="submit" aria-label="Set inside mode and priority" disabled>Set</button></div>
           <p id="inside-feedback" class="feedback" role="status"></p>
-        </form>
-        <form id="outside-form" class="charger-row">
+        </form><!-- CONTROL_ONLY_END --><!-- READONLY_ONLY_START --><span id="inside-mode-label" class="mode-pill">Loading…</span>
+        </div><!-- READONLY_ONLY_END -->
+        <!-- CONTROL_ONLY_START --><form id="outside-form" class="charger-row"><!-- CONTROL_ONLY_END --><!-- READONLY_ONLY_START --><div class="charger-row"><!-- READONLY_ONLY_END -->
           <span class="charger-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M7 3h10v18H7zM10 6h4M10 17l3-5h-3l3-5" /></svg></span>
-          <div><h3 class="charger-name"><label for="outside-mode">Outside</label><span id="outside-priority" class="priority-badge" title="First in line for available power when eligible" hidden>Priority</span></h3><p class="vehicle"><span>Tesla</span><span id="tesla-soc">Loading SOC…</span><span id="tesla-observed"></span></p><p id="outside-status" class="subtitle" role="status">Loading status…</p></div>
-          <div class="mode-controls"><select id="outside-mode" name="mode" disabled><option value="1">Manual</option><option value="2">Sun</option><option value="3">Reserve</option><option value="4">Battery</option><option value="5">Night</option><option value="6">Max</option></select><button class="button button-primary" type="submit" aria-label="Set outside mode and priority" disabled>Set</button></div>
+          <div><h3 class="charger-name"><!-- CONTROL_ONLY_START --><label for="outside-mode">Outside</label><!-- CONTROL_ONLY_END --><!-- READONLY_ONLY_START --><span>Outside</span><!-- READONLY_ONLY_END --><span id="outside-priority" class="priority-badge" title="First in line for available power when eligible" hidden>Priority</span></h3><p class="vehicle"><span>Tesla</span><span id="tesla-soc">Loading SOC…</span><span id="tesla-observed"></span></p><p id="outside-status" class="subtitle" role="status">Loading status…</p></div>
+          <!-- CONTROL_ONLY_START --><div class="mode-controls"><select id="outside-mode" name="mode" disabled><option value="1">Manual</option><option value="2">Sun</option><option value="3">Reserve</option><option value="4">Battery</option><option value="5">Night</option><option value="6">Max</option></select><button class="button button-primary" type="submit" aria-label="Set outside mode and priority" disabled>Set</button></div>
           <p id="outside-feedback" class="feedback" role="status"></p>
-        </form>
+        </form><!-- CONTROL_ONLY_END --><!-- READONLY_ONLY_START --><span id="outside-mode-label" class="mode-pill">Loading…</span>
+        </div><!-- READONLY_ONLY_END -->
         <div class="section-note"><p id="priority-status" class="feedback" role="status">Loading priority…</p><p id="modes-status" class="feedback" role="status">Loading charge modes…</p><button id="retry-modes" class="button" type="button" hidden>Retry loading modes</button></div>
       </section>
 
@@ -215,15 +220,17 @@
         timeZone: "Europe/Lisbon", dateStyle: "medium", timeStyle: "short",
       });
 
-      async function requestJson(url, body) {
+      async function requestJson(url/* CONTROL_ONLY_START */, body/* CONTROL_ONLY_END */) {
         const response = await fetch(url, {
-          method: body === undefined ? "GET" : "POST",
+          /* CONTROL_ONLY_START */method: body === undefined ? "GET" : "POST",
           cache: "no-store",
           signal: AbortSignal.timeout(body === undefined ? 10000 : 35000),
           ...(body === undefined ? {} : {
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify(body),
-          }),
+          }),/* CONTROL_ONLY_END *//* READONLY_ONLY_START */method: "GET",
+          cache: "no-store",
+          signal: AbortSignal.timeout(10000),/* READONLY_ONLY_END */
         });
         const result = await response.json();
         if (!response.ok) throw new Error(result?.error || `Request failed (${response.status})`);
@@ -469,7 +476,9 @@
         }
       }
 
-      async function loadChargeModes() {
+      /* READONLY_ONLY_START */const modeNames = { 1: "Manual", 2: "Sun", 3: "Reserve", 4: "Battery", 5: "Night", 6: "Max" };
+
+      /* READONLY_ONLY_END */async function loadChargeModes() {
         byId("retry-modes").hidden = true;
         feedback(byId("modes-status"), "Loading charge modes…");
         try {
@@ -480,19 +489,22 @@
           }
           for (const location of locations) {
             const key = location.toLowerCase();
-            byId(`${key}-mode`).value = String(modes[location]);
+            /* CONTROL_ONLY_START */byId(`${key}-mode`).value = String(modes[location]);
             byId(`${key}-mode`).disabled = false;
-            byId(`${key}-form`).querySelector("button").disabled = false;
+            byId(`${key}-form`).querySelector("button").disabled = false;/* CONTROL_ONLY_END *//* READONLY_ONLY_START */byId(`${key}-mode-label`).textContent = modeNames[modes[location]];/* READONLY_ONLY_END */
           }
           feedback(byId("modes-status"), "");
         } catch (_) {
           renderPriority(null);
-          feedback(byId("modes-status"), "Could not load charge modes. Retry to enable the controls.", "error");
+          /* READONLY_ONLY_START */for (const location of locations) {
+            byId(`${location.toLowerCase()}-mode-label`).textContent = "Unavailable";
+          }
+          feedback(byId("modes-status"), "Could not load charge modes.", "error");/* READONLY_ONLY_END *//* CONTROL_ONLY_START */feedback(byId("modes-status"), "Could not load charge modes. Retry to enable the controls.", "error");/* CONTROL_ONLY_END */
           byId("retry-modes").hidden = false;
         }
       }
 
-      async function changeChargeMode(location) {
+      /* CONTROL_ONLY_START */async function changeChargeMode(location) {
         const key = location.toLowerCase();
         const select = byId(`${key}-mode`);
         const button = byId(`${key}-form`).querySelector("button");
@@ -503,7 +515,7 @@
         button.textContent = "Saving…";
         feedback(status, "Saving mode and priority…");
         try {
-          const result = await requestJson("/api/wallbox-charge-mode", { location, value });
+          const result = await requestJson("__CONTROL_API_PREFIX__/api/wallbox-charge-mode", { location, value });
           if (!result.success) throw new Error(result.error || "Failed to save");
           feedback(status, "Mode and priority saved.", "success");
         } catch (_) {
@@ -522,7 +534,7 @@
           changeChargeMode(location);
         });
       }
-      byId("retry-modes").addEventListener("click", loadChargeModes);
+      /* CONTROL_ONLY_END */byId("retry-modes").addEventListener("click", loadChargeModes);
       loadSolarForecasts();
       loadBattery();
       loadChargeModes();

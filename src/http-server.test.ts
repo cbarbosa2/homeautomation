@@ -504,3 +504,152 @@ test("Tesla endpoints serve public key, OAuth callback, and cached SOC", async (
     metrics.getRegister().clear();
   }
 });
+
+test("configured CONTROL_PATH serves read-only dashboard at / and gates controls, manifest, and write APIs", async () => {
+  const secret = "secret-control-42";
+  const metrics = new PrometheusMetrics();
+  const server = new HttpServer(
+    metrics,
+    unknownDischargeStatus,
+    undefined,
+    controlTelemetry,
+    secret,
+  );
+  const port = await server.start(0);
+  const base = `http://127.0.0.1:${port}`;
+
+  try {
+    // Public root dashboard is read-only and leaks neither controls nor secret path.
+    const publicDashboard = await fetch(`${base}/`);
+    equal(publicDashboard.status, 200);
+    const publicHtml = await publicDashboard.text();
+    equal(publicHtml.includes("<select"), false);
+    equal(publicHtml.includes("changeChargeMode"), false);
+    equal(publicHtml.includes(secret), false);
+    equal(publicHtml.includes("CONTROL_ONLY"), false);
+    equal(publicHtml.includes("READONLY_ONLY"), false);
+    match(publicHtml, /id="inside-mode-label"/);
+    match(publicHtml, /id="outside-mode-label"/);
+    match(publicHtml, /href="\/site\.webmanifest\?v=bcfddce63617"/);
+
+    // Control dashboard works with or without trailing slash and includes controls + no-store headers.
+    for (const path of [`/${secret}`, `/${secret}/`]) {
+      const controlDashboard = await fetch(`${base}${path}`);
+      equal(controlDashboard.status, 200);
+      equal(controlDashboard.headers.get("cache-control"), "no-store");
+      equal(controlDashboard.headers.get("x-robots-tag"), "noindex, nofollow");
+      const controlHtml = await controlDashboard.text();
+      equal(controlHtml.includes("CONTROL_ONLY"), false);
+      equal(controlHtml.includes("READONLY_ONLY"), false);
+      equal(controlHtml.includes("inside-mode-label"), false);
+      match(controlHtml, /<select id="inside-mode"/);
+      match(controlHtml, /<select id="outside-mode"/);
+      match(
+        controlHtml,
+        new RegExp(`href="/${secret}/site\\.webmanifest\\?v=bcfddce63617"`),
+      );
+      match(controlHtml, new RegExp(`"/${secret}/api/wallbox-charge-mode"`));
+    }
+
+    // Dynamic manifest preserves the secret path for Add to Home Screen.
+    const controlManifest = await fetch(`${base}/${secret}/site.webmanifest`);
+    equal(controlManifest.status, 200);
+    equal(
+      controlManifest.headers.get("content-type"),
+      "application/manifest+json",
+    );
+    equal(controlManifest.headers.get("cache-control"), "no-store");
+    equal(controlManifest.headers.get("x-robots-tag"), "noindex, nofollow");
+    const manifestJson = (await controlManifest.json()) as {
+      start_url: string;
+      scope: string;
+    };
+    equal(manifestJson.start_url, `/${secret}`);
+    equal(manifestJson.scope, "/");
+
+    const controlManifestHead = await fetch(
+      `${base}/${secret}/site.webmanifest`,
+      { method: "HEAD" },
+    );
+    equal(controlManifestHead.status, 200);
+    equal(await controlManifestHead.text(), "");
+
+    // Read APIs remain accessible on public paths.
+    equal((await fetch(`${base}/api/wallbox-charge-mode`)).status, 200);
+    equal((await fetch(`${base}/api/battery`)).status, 200);
+    equal((await fetch(`${base}/api/wallbox-status`)).status, 200);
+
+    // Unprefixed write APIs return 404.
+    equal(
+      (
+        await fetch(`${base}/api/wallbox-charge-mode`, {
+          method: "POST",
+          body: JSON.stringify({ location: "Inside", value: 2 }),
+        })
+      ).status,
+      404,
+    );
+    equal(
+      (
+        await fetch(`${base}/api/trigger`, {
+          method: "POST",
+          body: JSON.stringify({ taskName: "Control test task" }),
+        })
+      ).status,
+      404,
+    );
+
+    // Prefixed write APIs succeed.
+    let calls = 0;
+    scheduler.cron("Control test task", "0 0 1 1 *", () => {
+      calls++;
+    });
+    const trigger = await fetch(`${base}/${secret}/api/trigger`, {
+      method: "POST",
+      body: JSON.stringify({ taskName: "Control test task" }),
+    });
+    equal(trigger.status, 200);
+    deepStrictEqual(await trigger.json(), { success: true });
+    equal(calls, 1);
+
+    const invalidMode = await fetch(
+      `${base}/${secret}/api/wallbox-charge-mode`,
+      {
+        method: "POST",
+        body: JSON.stringify({ location: "invalid", value: 5 }),
+      },
+    );
+    equal(invalidMode.status, 400);
+
+    // Wrong prefixes and unknown subpaths return 404.
+    for (const url of [
+      `${base}/wrong-secret`,
+      `${base}/wrong-secret/site.webmanifest`,
+      `${base}/${secret}/unknown`,
+    ]) {
+      equal((await fetch(url)).status, 404);
+    }
+    equal(
+      (
+        await fetch(`${base}/wrong-secret/api/wallbox-charge-mode`, {
+          method: "POST",
+          body: JSON.stringify({ location: "Inside", value: 2 }),
+        })
+      ).status,
+      404,
+    );
+    equal(
+      (
+        await fetch(`${base}/wrong-secret/api/trigger`, {
+          method: "POST",
+          body: JSON.stringify({ taskName: "Control test task" }),
+        })
+      ).status,
+      404,
+    );
+  } finally {
+    scheduler.terminateAll();
+    await server.stop();
+    metrics.getRegister().clear();
+  }
+});

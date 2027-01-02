@@ -12,6 +12,7 @@ The service and BMW setup use Node's native environment loader to read `.env` fr
 | `MQTT_USERNAME`, `MQTT_PASSWORD` | MQTT credentials. |
 | `MQTT_CLIENT_ID` | Base client identifier; a timestamp is appended. |
 | `HTTP_PORT` | HTTP server port; defaults to 1881. |
+| `CONTROL_PATH` | Optional single URL path segment (letters, digits, `-`, `_`) gating dashboard mode controls and write APIs (`/<CONTROL_PATH>`, `POST /<CONTROL_PATH>/api/wallbox-charge-mode`, `POST /<CONTROL_PATH>/api/trigger`). When unset or empty, controls remain enabled at `/`. |
 | `POWER_CONTROL_ENABLED` | Set to `true` to publish generated wallbox and battery power commands; otherwise those commands are logged only. Scheduled minimum-SOC updates are separate and still publish. |
 | `FORECAST_SOLAR_API_KEY`, `VICTRON_API_KEY` | Solar forecast API credentials. |
 | `VICTRON_PORTAL_ID` | Required Victron portal ID used in MQTT topics; a single topic segment without wildcards. |
@@ -66,7 +67,15 @@ With the default port:
 The health endpoint returns `OK`; it does not verify MQTT connectivity or external services. Metrics include process metrics, MQTT message counts and connection status, errors, and device/energy telemetry. Charge-mode gauges use 1=Manual, 2=Sun, 3=Reserve, 4=Battery, 5=Night and 6=Max. Definitions are in [metrics.ts](../src/prometheus/metrics.ts); registration is in [prometheus.ts](../src/prometheus/prometheus.ts).
 
 The Home Energy dashboard displays current home battery SOC and minimum SOC,
-wallbox mode controls, vehicle SOC, and daily solar forecasts. `GET /api/battery` returns
+wallbox mode controls, vehicle SOC, and daily solar forecasts. When `CONTROL_PATH`
+is configured in `.env` (for example generated with `openssl rand -hex 12`),
+`GET /` serves a read-only dashboard displaying current charge modes as plain
+labels without mode controls, while `GET /<CONTROL_PATH>` serves the interactive
+dashboard (with `Cache-Control: no-store`, `X-Robots-Tag: noindex, nofollow`, and
+a dynamic `/<CONTROL_PATH>/site.webmanifest` so mobile "Add to Home Screen"
+shortcuts open directly in control mode). In that mode, `POST /api/wallbox-charge-mode`
+and `POST /api/trigger` return `404` and require the `/<CONTROL_PATH>` prefix.
+`GET /api/battery` returns
 `{ "soc": 72, "minSoc": 30, "discharge": { "state": "available", "reason": "SOC is above minimum SOC + 4 percentage points; discharge is assumed available. Charging remains subject to mode and power limits." } }`.
 SOC values come from validated control telemetry, with each value
 independently `null` when missing, invalid, disconnected, or more than 60 seconds

@@ -6,6 +6,7 @@ import { readFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import { getRequestListener } from "@hono/node-server";
 import { HTTP_PORT } from "./constants.ts";
+import { matchesControlPath, parseControlPath } from "./control-path.ts";
 import { logError, logInfo } from "./logger.ts";
 import { scheduler } from "./task-scheduler.ts";
 import { globals, WallboxChargeMode, WallboxLocation } from "./globals.ts";
@@ -25,6 +26,7 @@ export class HttpServer {
   private server: Server | null = null;
   private metrics: PrometheusMetrics;
   private readonly buildTimestamp: string;
+  private readonly controlPath: string | undefined;
 
   constructor(
     metrics: PrometheusMetrics,
@@ -33,9 +35,11 @@ export class HttpServer {
       | ((at: Temporal.Instant) => ForecastDisplay)
       | undefined,
     private readonly telemetry: Pick<DeviceTelemetry, "value" | "cellHistory">,
+    controlPath?: string,
   ) {
     this.metrics = metrics;
     this.buildTimestamp = this.readBuildTimestamp();
+    this.controlPath = parseControlPath(controlPath);
   }
 
   private readBuildTimestamp(): string {
@@ -94,8 +98,41 @@ export class HttpServer {
       }
 
       // Task dashboard
-      if (url.pathname === "/") {
-        return await this.handleTaskDashboard();
+      if (url.pathname === "/" && request.method === "GET") {
+        return await this.handleTaskDashboard({
+          controlsEnabled: this.controlPath === undefined,
+          controlPrefix: "",
+        });
+      }
+
+      const controlSubpath = this.matchControlSubpath(url.pathname);
+      if (controlSubpath !== null) {
+        const controlPrefix = `/${this.controlPath}`;
+        if (controlSubpath === "/" && request.method === "GET") {
+          return await this.handleTaskDashboard({
+            controlsEnabled: true,
+            controlPrefix,
+          });
+        }
+        if (
+          controlSubpath === "/site.webmanifest" &&
+          (request.method === "GET" || request.method === "HEAD")
+        ) {
+          return await this.handleControlManifest(
+            request.method,
+            controlPrefix,
+          );
+        }
+        if (
+          controlSubpath === "/api/wallbox-charge-mode" &&
+          request.method === "POST"
+        ) {
+          return await this.handleSetWallboxChargeMode(request);
+        }
+        if (controlSubpath === "/api/trigger" && request.method === "POST") {
+          return await this.handleTriggerTask(request);
+        }
+        return new Response("Not Found", { status: 404 });
       }
 
       // Task API endpoints
@@ -149,7 +186,11 @@ export class HttpServer {
         return this.handleTeslaCallback(url);
       }
 
-      if (url.pathname === "/api/trigger" && request.method === "POST") {
+      if (
+        this.controlPath === undefined &&
+        url.pathname === "/api/trigger" &&
+        request.method === "POST"
+      ) {
         return await this.handleTriggerTask(request);
       }
 
@@ -175,6 +216,7 @@ export class HttpServer {
         return this.handleGetWallboxChargeMode();
       }
       if (
+        this.controlPath === undefined &&
         url.pathname === "/api/wallbox-charge-mode" &&
         request.method === "POST"
       ) {
@@ -209,6 +251,9 @@ export class HttpServer {
       `📊 Metrics available at: http://localhost:${address.port}/metrics`,
     );
     logInfo(`📋 Task dashboard at: http://localhost:${address.port}/`);
+    if (this.controlPath !== undefined) {
+      logInfo("🔒 Dashboard controls gated behind configured CONTROL_PATH");
+    }
     return address.port;
   }
 
@@ -293,13 +338,97 @@ export class HttpServer {
     });
   }
 
-  private async handleTaskDashboard(): Promise<Response> {
+  private matchControlSubpath(pathname: string): string | null {
+    if (this.controlPath === undefined || !pathname.startsWith("/")) {
+      return null;
+    }
+
+    const slash = pathname.indexOf("/", 1);
+    const segment = slash === -1 ? pathname.slice(1) : pathname.slice(1, slash);
+    if (!matchesControlPath(segment, this.controlPath)) {
+      return null;
+    }
+
+    return slash === -1 ? "/" : pathname.slice(slash);
+  }
+
+  private async handleControlManifest(
+    method: string,
+    controlPrefix: string,
+  ): Promise<Response> {
+    try {
+      const raw = await readFile("./static/site.webmanifest", "utf8");
+      const manifest = {
+        ...(JSON.parse(raw) as Record<string, unknown>),
+        start_url: controlPrefix,
+        scope: "/",
+      };
+      return new Response(method === "HEAD" ? null : JSON.stringify(manifest), {
+        headers: {
+          "Content-Type": "application/manifest+json",
+          "Cache-Control": "no-store",
+          "X-Robots-Tag": "noindex, nofollow",
+        },
+      });
+    } catch (error) {
+      logError(`Failed to read site.webmanifest: ${String(error)}`);
+      return new Response("Manifest not found", { status: 404 });
+    }
+  }
+
+  private async handleTaskDashboard(options: {
+    controlsEnabled: boolean;
+    controlPrefix: string;
+  }): Promise<Response> {
     try {
       let html = await readFile("./static/index.html", "utf8");
-      html = html.replace("__BUILD_TIMESTAMP__", this.buildTimestamp);
-      return new Response(html, {
-        headers: { "Content-Type": "text/html; charset=utf-8" },
-      });
+      if (options.controlsEnabled) {
+        html = html
+          .replaceAll(
+            /<!-- READONLY_ONLY_START -->[\s\S]*?<!-- READONLY_ONLY_END -->/g,
+            "",
+          )
+          .replaceAll(
+            /\/\* READONLY_ONLY_START \*\/[\s\S]*?\/\* READONLY_ONLY_END \*\//g,
+            "",
+          )
+          .replaceAll(
+            /<!-- CONTROL_ONLY_START -->|<!-- CONTROL_ONLY_END -->|\/\* CONTROL_ONLY_START \*\/|\/\* CONTROL_ONLY_END \*\//g,
+            "",
+          );
+      } else {
+        html = html
+          .replaceAll(
+            /<!-- CONTROL_ONLY_START -->[\s\S]*?<!-- CONTROL_ONLY_END -->/g,
+            "",
+          )
+          .replaceAll(
+            /\/\* CONTROL_ONLY_START \*\/[\s\S]*?\/\* CONTROL_ONLY_END \*\//g,
+            "",
+          )
+          .replaceAll(
+            /<!-- READONLY_ONLY_START -->|<!-- READONLY_ONLY_END -->|\/\* READONLY_ONLY_START \*\/|\/\* READONLY_ONLY_END \*\//g,
+            "",
+          );
+      }
+
+      html = html
+        .replace("__BUILD_TIMESTAMP__", this.buildTimestamp)
+        .replace(
+          "__MANIFEST_HREF__",
+          `${options.controlPrefix}/site.webmanifest?v=bcfddce63617`,
+        )
+        .replaceAll("__CONTROL_API_PREFIX__", options.controlPrefix);
+
+      const headers: Record<string, string> = {
+        "Content-Type": "text/html; charset=utf-8",
+      };
+      if (options.controlPrefix) {
+        headers["Cache-Control"] = "no-store";
+        headers["X-Robots-Tag"] = "noindex, nofollow";
+      }
+
+      return new Response(html, { headers });
     } catch (error) {
       logError(`Failed to read index.html: ${String(error)}`);
       return new Response("Dashboard not found", { status: 500 });

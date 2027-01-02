@@ -8,6 +8,7 @@ import { CONTROL_PATHS } from "./device-topics.ts";
 import { DeviceTelemetry } from "./device-telemetry.ts";
 import { systemClock } from "./lisbon-clock.ts";
 import {
+  CONTROL_PATH,
   POWER_CONTROL_ENABLED,
   FORECAST_SOLAR_API_KEY,
   VICTRON_API_KEY,
@@ -76,6 +77,7 @@ class HomeAutomationApp {
       () => this.chargingCycle.getBatteryDischargeStatus(),
       (at) => this.forecasts.display(at),
       this.telemetry,
+      CONTROL_PATH,
     );
   }
 
